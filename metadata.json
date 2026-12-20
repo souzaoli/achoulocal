@@ -1,0 +1,10 @@
+{
+  "name": "Achou Local",
+  "description": "Encontre comércios, serviços e ofertas abertas agora perto de você no mapa interativo em tempo real com Achou Local.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

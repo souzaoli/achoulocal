@@ -1,0 +1,340 @@
+import { CITIES, type CityConfig } from '../data/cities';
+import {
+  SPONSORED_BANNERS,
+  STORES,
+  type AdBanner,
+  type CampaignType,
+  type StoreItem,
+} from '../data/stores';
+
+import headerCityPinNeon from '../assets/images/header_city_pin_neon_3d_1797650453522.jpg';
+import headerPracaMineiraRio from '../assets/images/header_praca_mineira_rio_3d_1797650454214.jpg';
+import headerCentroComercialNeon from '../assets/images/header_centro_comercial_neon_3d_1797650453448.jpg';
+import headerMetropoleLaranja from '../assets/images/header_metropole_laranja_3d_1797650455288.jpg';
+import headerQuarteiroesAmbar from '../assets/images/header_quarteiroes_ambar_3d_1797650454952.jpg';
+import headerMaqueteAchouLocal from '../assets/images/header_maquete_achou_local_3d_1797650456277.jpg';
+
+export type CityStatus = 'ativa' | 'em_implantacao';
+export type HeaderVisualMode = 'neon' | 'galeria3d' | 'foto';
+export type Gallery3dPreset =
+  | 'cidade-pino-neon'
+  | 'praca-mineira-rio'
+  | 'centro-comercial-neon'
+  | 'metropole-laranja'
+  | 'quarteiroes-ambar'
+  | 'maquete-achou-local';
+
+export interface Gallery3dSceneOption {
+  id: Gallery3dPreset;
+  label: string;
+  imageUrl: string;
+}
+
+export const GALLERY_3D_SCENES: Gallery3dSceneOption[] = [
+  {
+    id: 'cidade-pino-neon',
+    label: 'Cidade & Pino Neon 3D',
+    imageUrl: headerCityPinNeon,
+  },
+  {
+    id: 'praca-mineira-rio',
+    label: 'Praça Mineira & Rio 3D',
+    imageUrl: headerPracaMineiraRio,
+  },
+  {
+    id: 'centro-comercial-neon',
+    label: 'Centro Comercial Neon 3D',
+    imageUrl: headerCentroComercialNeon,
+  },
+  {
+    id: 'metropole-laranja',
+    label: 'Metrópole Noturna Neon Laranja',
+    imageUrl: headerMetropoleLaranja,
+  },
+  {
+    id: 'quarteiroes-ambar',
+    label: 'Quarteirões Isométricos Âmbar',
+    imageUrl: headerQuarteiroesAmbar,
+  },
+  {
+    id: 'maquete-achou-local',
+    label: 'Maquete 3D com Pino Oficial Achou Local',
+    imageUrl: headerMaqueteAchouLocal,
+  },
+];
+
+export function getGallery3dSceneUrl(preset?: Gallery3dPreset | null): string {
+  const found = GALLERY_3D_SCENES.find((s) => s.id === preset);
+  return found?.imageUrl ?? GALLERY_3D_SCENES[0].imageUrl;
+}
+
+export type SkylinePreset =
+  | 'astolfo-dutra'
+  | 'dona-euzebia'
+  | 'cataguases'
+  | 'default';
+
+export interface CityRecord extends CityConfig {
+  gpsRadiusKm: number;
+  status: CityStatus;
+  headerMode: HeaderVisualMode;
+  gallery3dPreset: Gallery3dPreset;
+  banner_cidade_url: string | null;
+  skylinePreset: SkylinePreset;
+  customSkylineSvg: string | null;
+}
+
+export type StoreApprovalStatus = 'pendente' | 'ativo' | 'teste' | 'pausado';
+
+export interface ManagedStoreItem extends StoreItem {
+  slug: string;
+  status: StoreApprovalStatus;
+  searchAliases?: string;
+  legacyEdirectoryUrl?: string;
+}
+
+export type HighlightBadge =
+  | 'ANÚNCIO MASTER'
+  | 'COLEÇÃO NOVA'
+  | 'OFERTA DO DIA'
+  | 'PLANTÃO'
+  | CampaignType;
+
+export interface ManagedBanner extends Omit<AdBanner, 'campaignType'> {
+  campaignType?: HighlightBadge;
+  order: number;
+}
+
+export interface UtilityBarConfig {
+  title: string;
+  storeIds: string[];
+}
+
+export interface AchouLocalState {
+  cities: CityRecord[];
+  stores: ManagedStoreItem[];
+  banners: ManagedBanner[];
+  utilityBars: Record<string, UtilityBarConfig>;
+}
+
+const STATE_STORAGE_KEY = 'achou_local_data_v1';
+const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
+
+// Credenciais configuradas pelo proprietário para acesso local ao painel
+const ADMIN_USER = 'gilbertosouza';
+const ADMIN_PASS = 'g25oli66';
+
+const DEFAULT_LEGACY_URLS: Record<string, string> = {
+  'drogaria-portuense': '/empresa/drogaria-portuense.html',
+  'drogaria-ideal': '/empresa/drogaria-ideal.html',
+  'farma-center': '/empresa/farma-center.html',
+  'drogaria-central': '/empresa/drogaria-minas-gerais.html',
+  'quitanda-do-tico': '/empresa/quitanda-do-tico.html',
+  'bar-e-espetaria-do-juninho': '/empresa/bar-e-espetaria-do-juninho.html',
+  'pet-shop-e-o-bicho': '/empresa/pet-shop-e-o-bicho.html',
+  'casarao-do-estilo': '/empresa/casarao-do-estilo.html',
+};
+
+const DEFAULT_SEARCH_ALIASES: Record<string, string> = {
+  'drogaria-portuense': 'farmacia portuense remedio centro pedro dutra',
+  'drogaria-ideal': 'farmacia ideal alencar ribeiro remedio',
+  'farma-center': 'farmacia popular perfumaria drogaria centro',
+  'quitanda-do-tico': 'hortifruti verdura fruta feijao tropeiro domingo frango',
+  'bar-e-espetaria-do-juninho': 'espetinho churrasco cerveja bar juninho brasa',
+  'pet-shop-e-o-bicho': 'racao banho tosa cachorro gato petshop',
+  'casarao-do-estilo': 'roupas moda linho camisa vestido boutique',
+};
+
+export function slugifyText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function getDefaultSkylinePreset(slug: string): SkylinePreset {
+  if (slug === 'astolfo-dutra-mg') return 'astolfo-dutra';
+  if (slug === 'dona-euzebia-mg') return 'dona-euzebia';
+  if (slug === 'cataguases-mg') return 'cataguases';
+  return 'default';
+}
+
+function getDefaultGallery3dPreset(slug: string): Gallery3dPreset {
+  if (slug === 'astolfo-dutra-mg') return 'praca-mineira-rio';
+  if (slug === 'dona-euzebia-mg') return 'centro-comercial-neon';
+  if (slug === 'cataguases-mg') return 'metropole-laranja';
+  return 'cidade-pino-neon';
+}
+
+export function buildDefaultState(): AchouLocalState {
+  const cities: CityRecord[] = CITIES.map((city) => ({
+    ...city,
+    gpsRadiusKm: 15,
+    status: 'ativa',
+    headerMode: 'neon',
+    gallery3dPreset: getDefaultGallery3dPreset(city.slug),
+    banner_cidade_url: null,
+    skylinePreset: getDefaultSkylinePreset(city.slug),
+    customSkylineSvg: null,
+  }));
+
+  const stores: ManagedStoreItem[] = STORES.map((store) => ({
+    ...store,
+    slug: store.id,
+    status: store.vitrineAutorizada === false ? 'pendente' : 'ativo',
+    searchAliases: DEFAULT_SEARCH_ALIASES[store.id] ?? '',
+    legacyEdirectoryUrl: DEFAULT_LEGACY_URLS[store.id] ?? '',
+  }));
+
+  const banners: ManagedBanner[] = SPONSORED_BANNERS.map((banner, index) => ({
+    ...banner,
+    order: index,
+  }));
+
+  const utilityBars: Record<string, UtilityBarConfig> = {};
+  for (const city of cities) {
+    const cityPharmacies = stores
+      .filter((s) => s.city_slug === city.slug && s.category === 'Farmácia')
+      .map((s) => s.id);
+    utilityBars[city.slug] = {
+      title: 'FARMÁCIAS',
+      storeIds: cityPharmacies,
+    };
+  }
+
+  return { cities, stores, banners, utilityBars };
+}
+
+export function loadAchouLocalState(): AchouLocalState {
+  const defaults = buildDefaultState();
+  if (typeof window === 'undefined') return defaults;
+
+  try {
+    const raw = window.localStorage.getItem(STATE_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<AchouLocalState>;
+
+    const cities =
+      Array.isArray(parsed.cities) && parsed.cities.length > 0
+        ? parsed.cities.map((c): CityRecord => ({
+            ...c,
+            gpsRadiusKm: Number.isFinite(c.gpsRadiusKm) ? c.gpsRadiusKm : 15,
+            status: (c.status === 'em_implantacao' ? 'em_implantacao' : 'ativa') as CityStatus,
+            headerMode: (
+              c.headerMode === 'foto'
+                ? 'foto'
+                : c.headerMode === 'galeria3d'
+                  ? 'galeria3d'
+                  : 'neon'
+            ) as HeaderVisualMode,
+            gallery3dPreset: GALLERY_3D_SCENES.some((s) => s.id === c.gallery3dPreset)
+              ? c.gallery3dPreset
+              : getDefaultGallery3dPreset(c.slug),
+            banner_cidade_url: c.banner_cidade_url ?? null,
+            skylinePreset: c.skylinePreset ?? getDefaultSkylinePreset(c.slug),
+            customSkylineSvg: c.customSkylineSvg ?? null,
+          }))
+        : defaults.cities;
+
+    // Garante que lojas novas do catálogo estático apareçam mesmo se houver estado salvo antigo
+    let stores: ManagedStoreItem[] = defaults.stores;
+    if (Array.isArray(parsed.stores) && parsed.stores.length > 0) {
+      const savedIds = new Set(parsed.stores.map((s) => s.id));
+      const missingDefaults = defaults.stores.filter((s) => !savedIds.has(s.id));
+      stores = [...parsed.stores, ...missingDefaults].map((s) => ({
+        ...s,
+        slug: s.slug || s.id,
+        status:
+          s.status === 'pendente' ||
+          s.status === 'ativo' ||
+          s.status === 'teste' ||
+          s.status === 'pausado'
+            ? s.status
+            : 'ativo',
+      }));
+    }
+
+    const banners: ManagedBanner[] =
+      Array.isArray(parsed.banners) && parsed.banners.length > 0
+        ? [...parsed.banners].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        : defaults.banners;
+
+    const utilityBars: Record<string, UtilityBarConfig> = {
+      ...defaults.utilityBars,
+      ...(parsed.utilityBars && typeof parsed.utilityBars === 'object'
+        ? parsed.utilityBars
+        : {}),
+    };
+
+    return { cities, stores, banners, utilityBars };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAchouLocalState(state: AchouLocalState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STATE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage quota exceeded — ignore gracefully
+  }
+}
+
+export function resetAchouLocalState(): AchouLocalState {
+  const defaults = buildDefaultState();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(STATE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+  return defaults;
+}
+
+export function isAdminAuthenticated(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_SESSION_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { authenticated?: boolean; user?: string };
+    return parsed.authenticated === true && parsed.user === ADMIN_USER;
+  } catch {
+    return false;
+  }
+}
+
+export function authenticateAdmin(username: string, password: string): boolean {
+  const ok = username.trim().toLowerCase() === ADMIN_USER && password === ADMIN_PASS;
+  if (ok && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        ADMIN_SESSION_KEY,
+        JSON.stringify({
+          authenticated: true,
+          user: ADMIN_USER,
+          signedInAt: new Date().toISOString(),
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
+  return ok;
+}
+
+export function signOutAdmin(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function getAdminDisplayUser(): string {
+  return ADMIN_USER;
+}

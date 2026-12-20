@@ -1,0 +1,269 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-serif: Georgia, "Fraunces", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+:root {
+  --rv-frame-bg: #0B1120;
+  --rv-map-bg: #0F172A;
+  --rv-banner-bg: #111827;
+  --rv-banner-border: #F97316;
+  --rv-banner-text: #FFFFFF;
+  --rv-banner-subtitle: #FACC15;
+  --rv-signboard-bg: #FFFFFF;
+  --rv-signboard-border: #06B6D4;
+  --rv-signboard-text: #0F172A;
+  --rv-whatsapp-bg: #22C55E;
+  --rv-store-bg: #F8FAFC;
+  --rv-store-text: #0F172A;
+  --rv-store-accent: #1D4ED8;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Balão comercial Noite Viva */
+.rv-banner-card {
+  background-color: var(--rv-banner-bg, #111827);
+  border: 2px solid var(--rv-banner-border, #F97316);
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.35);
+  color: var(--rv-banner-text, #FFFFFF);
+}
+
+/* Letreiros leves e personalizados por estabelecimento (sem blur pesado nem animações simultâneas) */
+.rv-letreiro-wrapper {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rv-letreiro-card {
+  background-color: var(--pin-bg, #FFFFFF);
+  border: 1.5px solid var(--pin-border, #06B6D4);
+  color: var(--pin-text, #0F172A);
+  border-radius: 9px;
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.35);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 140ms ease;
+}
+
+.rv-letreiro-label {
+  color: inherit;
+}
+
+.rv-letreiro-pointer {
+  background-color: var(--pin-bg, #FFFFFF);
+  border-right: 1.5px solid var(--pin-border, #06B6D4);
+  border-bottom: 1.5px solid var(--pin-border, #06B6D4);
+  transition: border-color 140ms ease;
+}
+
+/* 1) simples: placa limpa, borda fina, leitura direta */
+.rv-pin-simples .rv-letreiro-card {
+  background-color: var(--pin-bg, #FFFFFF);
+  border: 1px solid var(--pin-border, #CBD5E1);
+  color: var(--pin-text, #0F172A);
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.28);
+}
+.rv-pin-simples .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #FFFFFF);
+  border-right: 1px solid var(--pin-border, #CBD5E1);
+  border-bottom: 1px solid var(--pin-border, #CBD5E1);
+}
+
+/* 2) moderno (padrão): cantos arredondados, faixa lateral de destaque e sombra suave */
+.rv-pin-moderno .rv-letreiro-card {
+  background-color: var(--pin-bg, #FFFFFF);
+  border: 1.5px solid var(--pin-border, #06B6D4);
+  color: var(--pin-text, #0F172A);
+  border-radius: 10px;
+  box-shadow: 0 4px 10px rgba(2, 6, 23, 0.35),
+              0 0 8px var(--pin-glow, rgba(6, 182, 212, 0.2));
+}
+.rv-pin-moderno .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #FFFFFF);
+  border-right: 1.5px solid var(--pin-border, #06B6D4);
+  border-bottom: 1.5px solid var(--pin-border, #06B6D4);
+}
+
+/* 3) neon: fundo escuro, borda vibrante e brilho leve */
+.rv-pin-neon .rv-letreiro-card {
+  background-color: var(--pin-bg, #0B1120);
+  border: 1.5px solid var(--pin-border, #22C55E);
+  color: var(--pin-text, #F8FAFC);
+  border-radius: 9px;
+  box-shadow: 0 0 10px var(--pin-glow, rgba(34, 197, 94, 0.42)),
+              0 4px 10px rgba(2, 6, 23, 0.48);
+}
+.rv-pin-neon .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #0B1120);
+  border-right: 1.5px solid var(--pin-border, #22C55E);
+  border-bottom: 1.5px solid var(--pin-border, #22C55E);
+}
+
+/* 4) futurista: cantos chanfrados/retos, caixa alta e detalhe metálico/ciano */
+.rv-pin-futurista .rv-letreiro-card {
+  background-color: var(--pin-bg, #0B1324);
+  border: 1.5px solid var(--pin-border, #38BDF8);
+  color: var(--pin-text, #E0F2FE);
+  border-radius: 2px 8px 2px 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22),
+              0 0 8px var(--pin-glow, rgba(56, 189, 248, 0.3)),
+              0 4px 10px rgba(2, 6, 23, 0.48);
+}
+.rv-pin-futurista .rv-letreiro-label {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 9.5px;
+}
+.rv-pin-futurista .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #0B1324);
+  border-right: 1.5px solid var(--pin-border, #38BDF8);
+  border-bottom: 1.5px solid var(--pin-border, #38BDF8);
+}
+
+/* 5) editorial: tipografia mais marcante/serifada com contraste elegante */
+.rv-pin-editorial .rv-letreiro-card {
+  background-color: var(--pin-bg, #FFFBEB);
+  border: 1.5px solid var(--pin-border, #92400E);
+  color: var(--pin-text, #1C1917);
+  border-radius: 4px;
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.34);
+}
+.rv-pin-editorial .rv-letreiro-label {
+  letter-spacing: -0.01em;
+}
+.rv-pin-editorial .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #FFFBEB);
+  border-right: 1.5px solid var(--pin-border, #92400E);
+  border-bottom: 1.5px solid var(--pin-border, #92400E);
+}
+
+/* 6) retro: contorno duplo e tom quente de placa clássica */
+.rv-pin-retro .rv-letreiro-card {
+  background-color: var(--pin-bg, #FEF3C7);
+  border: 1.5px solid var(--pin-border, #B45309);
+  outline: 1px solid var(--pin-border, #B45309);
+  outline-offset: -3.5px;
+  color: var(--pin-text, #451A03);
+  border-radius: 7px;
+  box-shadow: 0 3px 9px rgba(2, 6, 23, 0.38);
+}
+.rv-pin-retro .rv-letreiro-pointer {
+  background-color: var(--pin-bg, #FEF3C7);
+  border-right: 1.5px solid var(--pin-border, #B45309);
+  border-bottom: 1.5px solid var(--pin-border, #B45309);
+}
+
+/* 7) wood-emblem: placa em madeira escura com moldura dourada/âmbar */
+.rv-pin-wood-emblem .rv-letreiro-card {
+  background: linear-gradient(180deg, var(--pin-bg, #3A2213) 0%, #24130A 100%);
+  border: 1.5px solid var(--pin-border, #D97706);
+  outline: 1px solid rgba(251, 191, 36, 0.45);
+  outline-offset: -3.5px;
+  color: var(--pin-text, #FEF3C7);
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.55),
+              0 0 8px var(--pin-glow, rgba(217, 119, 6, 0.28));
+}
+.rv-pin-wood-emblem .rv-letreiro-pointer {
+  background-color: #24130A;
+  border-right: 1.5px solid var(--pin-border, #D97706);
+  border-bottom: 1.5px solid var(--pin-border, #D97706);
+}
+
+/* Estado fechado discreto sem anular a identidade visual da loja */
+.rv-letreiro-wrapper.is-closed {
+  opacity: 0.88;
+}
+
+.rv-letreiro-wrapper:hover .rv-letreiro-card,
+.rv-letreiro-wrapper:active .rv-letreiro-card,
+.rv-letreiro-wrapper.is-selected .rv-letreiro-card {
+  transform: translateY(-2px) scale(1.04);
+  box-shadow: 0 0 14px var(--pin-glow, rgba(245, 158, 11, 0.45)),
+              0 6px 14px rgba(2, 6, 23, 0.55);
+}
+
+/* InfoWindow sem botão nativo duplicado do Google Maps (usa o botão X fixo do card) */
+.gm-style .gm-style-iw-chr {
+  display: none !important;
+}
+
+.gm-style .gm-style-iw-c {
+  padding: 0 !important;
+  border-radius: 16px !important;
+  background: #0F172A !important;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.72) !important;
+}
+
+.gm-style .gm-style-iw-d {
+  overflow: hidden !important;
+  padding: 0 !important;
+  max-height: none !important;
+}
+
+.gm-style .gm-style-iw-tc::after {
+  background: #0F172A !important;
+}
+
+@keyframes rvRainFall {
+  0% {
+    background-position: 0 0, 12px -18px;
+  }
+  100% {
+    background-position: -32px 160px, -20px 142px;
+  }
+}
+
+/* Efeito visual sutil de chuva ativado somente quando weather_code indicar chuva e rain > 0 */
+.rv-rain-overlay {
+  background-image:
+    repeating-linear-gradient(
+      105deg,
+      rgba(125, 211, 252, 0) 0px,
+      rgba(125, 211, 252, 0) 14px,
+      rgba(186, 230, 253, 0.22) 14.8px,
+      rgba(125, 211, 252, 0) 16px
+    ),
+    repeating-linear-gradient(
+      105deg,
+      rgba(56, 189, 248, 0) 0px,
+      rgba(56, 189, 248, 0) 22px,
+      rgba(186, 230, 253, 0.14) 22.8px,
+      rgba(56, 189, 248, 0) 24px
+    );
+  background-size: 160px 160px;
+  animation: rvRainFall 0.85s linear infinite;
+}

@@ -1,0 +1,714 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import {
+  DEFAULT_CITY_SLUG,
+  buildCitiesBySlug,
+  findNearestCityWithinRadius,
+  formatCityDisplay,
+  readCitySlugFromUrl,
+  syncCitySlugInUrl,
+} from './data/cities';
+import {
+  CATEGORIES,
+  getStoreInstagramUrl,
+  isStoreOpenNow,
+  type FilterCategory,
+  type StoreItem,
+} from './data/stores';
+import { AchouLocalHeader, type ThemeMode } from './components/AchouLocalHeader';
+import { AdBannersStrip } from './components/AdBannersStrip';
+import { AdminPanelModal } from './components/AdminPanelModal';
+import { AstolfoMap } from './components/AstolfoMap';
+import { PharmacyTickerBar } from './components/PharmacyTickerBar';
+import { StoreDetailView } from './components/StoreDetailView';
+import { StoreDrawer } from './components/StoreDrawer';
+import { SubscriberAreaModal } from './components/SubscriberAreaModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import {
+  buildClockFallbackWeather,
+  type CityWeatherSnapshot,
+} from './services/weather';
+import {
+  loadAchouLocalState,
+  resetAchouLocalState,
+  saveAchouLocalState,
+  type AchouLocalState,
+  type ManagedStoreItem,
+} from './services/achouLocalStore';
+import {
+  isStoreVitrineAuthorized,
+  loadStoreAuthorizationMap,
+  loadStoreInstagramMap,
+  type StoreAuthorizationMap,
+  type StoreInstagramMap,
+} from './services/storeAccess';
+import { clearStoreSlugFromHash, readStoreSlugFromHash } from './utils/shareStore';
+import {
+  applySeoToDocument,
+  generateCitySeo,
+  generateStoreSeo,
+  resolveInitialStoreRedirect,
+} from './utils/seo';
+
+export default function App() {
+  const [appState, setAppState] = useState<AchouLocalState>(() => loadAchouLocalState());
+
+  const cities = appState.cities;
+  const citiesBySlug = useMemo(() => buildCitiesBySlug(cities), [cities]);
+
+  const initialUrlSlug = useMemo(() => readCitySlugFromUrl(citiesBySlug), [citiesBySlug]);
+  const initialRedirect = useMemo(
+    () => resolveInitialStoreRedirect(appState.stores),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const urlLockedRef = useRef<boolean>(initialUrlSlug !== null || initialRedirect !== null);
+
+  const [activeCitySlug, setActiveCitySlug] = useState<string>(
+    initialRedirect?.citySlug ?? initialUrlSlug ?? DEFAULT_CITY_SLUG
+  );
+  const [resolvedNeighborhood, setResolvedNeighborhood] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<FilterCategory>('Todas');
+  const [onlyOpenNow, setOnlyOpenNow] = useState<boolean>(false);
+  const [drawerExpanded, setDrawerExpanded] = useState<boolean>(false);
+  const [plansModalOpen, setPlansModalOpen] = useState<boolean>(false);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(
+    initialRedirect?.storeId ?? null
+  );
+  const [activeStoreId, setActiveStoreId] = useState<string | null>(null);
+  const [storeInitialFocus, setStoreInitialFocus] = useState<'encarte' | 'video' | null>(null);
+
+  const [userCoords, setUserCoords] = useState<[number, number] | null>(null);
+  const [locateSeq, setLocateSeq] = useState(0);
+  const [geoStatus, setGeoStatus] = useState<'idle' | 'locating' | 'ready' | 'denied'>('idle');
+  const [geoNotice, setGeoNotice] = useState<string | null>(null);
+
+  const [storeAuthMap] = useState<StoreAuthorizationMap>(() => loadStoreAuthorizationMap());
+  const [storeInstagramMap] = useState<StoreInstagramMap>(() => loadStoreInstagramMap());
+
+  const [adminModalOpen, setAdminModalOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isPathAdmin = window.location.pathname.replace(/\/+$/, '') === '/admin';
+    const isQueryAdmin = new URLSearchParams(window.location.search).get('admin') === '1';
+    return isPathAdmin || isQueryAdmin;
+  });
+  const [lockedPreviewStore, setLockedPreviewStore] = useState<StoreItem | null>(null);
+
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    const saved = window.localStorage.getItem('achou_local_theme_mode_v1');
+    return saved === 'day' || saved === 'night' || saved === 'auto' ? saved : 'auto';
+  });
+  const [weatherSnapshot, setWeatherSnapshot] = useState<CityWeatherSnapshot>(() =>
+    buildClockFallbackWeather(initialRedirect?.citySlug ?? initialUrlSlug ?? DEFAULT_CITY_SLUG)
+  );
+
+  const handleCycleTheme = useCallback(() => {
+    setThemeMode((prev) => {
+      const next: ThemeMode = prev === 'auto' ? 'day' : prev === 'day' ? 'night' : 'auto';
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem('achou_local_theme_mode_v1', next);
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const handleWeatherChange = useCallback((snapshot: CityWeatherSnapshot) => {
+    setWeatherSnapshot(snapshot);
+  }, []);
+
+  const isDayOverride = themeMode === 'day' ? true : themeMode === 'night' ? false : null;
+  const effectiveIsDay = isDayOverride !== null ? isDayOverride : weatherSnapshot.isDay;
+
+  // Persiste alterações do Painel do Administrador em localStorage
+  const handleUpdateAppState = useCallback(
+    (updater: (prev: AchouLocalState) => AchouLocalState) => {
+      setAppState((prev) => {
+        const next = updater(prev);
+        saveAchouLocalState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleResetAppState = useCallback(() => {
+    const fresh = resetAchouLocalState();
+    setAppState(fresh);
+  }, []);
+
+  const activeCity =
+    cities.find((c) => c.slug === activeCitySlug) ??
+    cities.find((c) => c.slug === DEFAULT_CITY_SLUG) ??
+    cities[0];
+
+  // Exibe apenas lojas ativas ou em teste na vitrine pública
+  const publicStores = useMemo(
+    () =>
+      appState.stores.filter(
+        (store) => store.status === 'ativo' || store.status === 'teste'
+      ),
+    [appState.stores]
+  );
+
+  const cityStores = useMemo(
+    () => publicStores.filter((store) => store.city_slug === activeCity.slug),
+    [publicStores, activeCity.slug]
+  );
+
+  const openCityStoresCount = useMemo(
+    () => cityStores.filter((store) => isStoreOpenNow(store)).length,
+    [cityStores]
+  );
+
+  const filteredStores = useMemo(() => {
+    return cityStores.filter((store) => {
+      if (selectedCategory !== 'Todas' && store.category !== selectedCategory) {
+        return false;
+      }
+      if (onlyOpenNow && !isStoreOpenNow(store)) {
+        return false;
+      }
+      return true;
+    });
+  }, [cityStores, selectedCategory, onlyOpenNow]);
+
+  const activeFilterIds = useMemo(() => {
+    if (selectedCategory === 'Todas' && !onlyOpenNow) return null;
+    return new Set(filteredStores.map((s) => s.id));
+  }, [filteredStores, selectedCategory, onlyOpenNow]);
+
+  const cityBanners = useMemo(
+    () =>
+      appState.banners
+        .filter((banner) => banner.city_slug === activeCity.slug)
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [appState.banners, activeCity.slug]
+  );
+
+  // Barra de utilidade pública inferior configurável por cidade (padrão: FARMÁCIAS)
+  const utilityBarData = useMemo(() => {
+    const cfg = appState.utilityBars[activeCity.slug];
+    const title = cfg?.title?.trim() || 'FARMÁCIAS';
+    if (cfg && cfg.storeIds.length > 0) {
+      const storeMap = new Map(cityStores.map((s) => [s.id, s]));
+      const ordered = cfg.storeIds
+        .map((id) => storeMap.get(id))
+        .filter((s): s is ManagedStoreItem => Boolean(s));
+      if (ordered.length > 0) return { title, stores: ordered };
+    }
+    return {
+      title,
+      stores: cityStores.filter((s) => s.category === 'Farmácia'),
+    };
+  }, [appState.utilityBars, activeCity.slug, cityStores]);
+
+  const activeStore = useMemo(
+    () => publicStores.find((store) => store.id === activeStoreId) ?? null,
+    [publicStores, activeStoreId]
+  );
+
+  const focusedStore = useMemo(
+    () => cityStores.find((store) => store.id === selectedStoreId) ?? null,
+    [cityStores, selectedStoreId]
+  );
+
+  // SEO automático (<title>, <meta name="description"> e JSON-LD LocalBusiness / WebApplication)
+  useEffect(() => {
+    const seoTargetStore = activeStore ?? focusedStore;
+    if (seoTargetStore) {
+      applySeoToDocument(generateStoreSeo(seoTargetStore, activeCity));
+    } else if (activeCity) {
+      applySeoToDocument(generateCitySeo(activeCity));
+    }
+  }, [activeCity, activeStore, focusedStore]);
+
+  const handleSelectCity = useCallback(
+    (slug: string, updateUrl = true) => {
+      if (!cities.some((c) => c.slug === slug)) return;
+      setActiveCitySlug(slug);
+      setResolvedNeighborhood(null);
+      setSelectedCategory('Todas');
+      setOnlyOpenNow(false);
+      setDrawerExpanded(false);
+      setSelectedStoreId(null);
+      setActiveStoreId(null);
+      setGeoNotice(null);
+      if (updateUrl) {
+        syncCitySlugInUrl(slug);
+      }
+    },
+    [cities]
+  );
+
+  const requestUserLocation = useCallback(
+    (userInitiated: boolean) => {
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+        setGeoStatus('denied');
+        setGeoNotice(
+          `Geolocalização indisponível. Exibindo ${formatCityDisplay(activeCity)} — escolha outra cidade no topo.`
+        );
+        return;
+      }
+
+      setGeoStatus('locating');
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          setUserCoords([lat, lng]);
+          setGeoStatus('ready');
+
+          if (!userInitiated && urlLockedRef.current) {
+            return;
+          }
+
+          const radiusKm = activeCity.gpsRadiusKm || 15;
+          const nearest = findNearestCityWithinRadius(lat, lng, cities, radiusKm);
+          if (nearest) {
+            if (nearest.city.slug !== activeCity.slug) {
+              handleSelectCity(nearest.city.slug, true);
+            } else {
+              setGeoNotice(null);
+            }
+            if (userInitiated) {
+              setLocateSeq((n) => n + 1);
+            }
+          } else {
+            setGeoNotice(
+              `Sua localização está fora do raio de ${radiusKm} km das cidades cadastradas. Exibindo ${formatCityDisplay(activeCity)}.`
+            );
+          }
+        },
+        () => {
+          setGeoStatus('denied');
+          setGeoNotice(
+            `GPS não autorizado ou indisponível. Exibindo ${formatCityDisplay(activeCity)} — você pode trocar de cidade na pílula no topo.`
+          );
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    },
+    [activeCity, cities, handleSelectCity]
+  );
+
+  // Ao abrir o app sem cidade/loja na URL, tenta detectar automaticamente pelo GPS (15 km)
+  useEffect(() => {
+    if (!urlLockedRef.current && !adminModalOpen) {
+      requestUserLocation(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Escuta histórico, /admin e links diretos #loja=slug-da-loja ou URL antiga do eDirectory
+  useEffect(() => {
+    const applyHashStore = () => {
+      const slug = readStoreSlugFromHash();
+      if (!slug) return false;
+      const target = publicStores.find((s) => s.id === slug || s.slug === slug);
+      if (!target) return false;
+      urlLockedRef.current = true;
+      setActiveCitySlug(target.city_slug);
+      syncCitySlugInUrl(target.city_slug);
+      setSelectedCategory('Todas');
+      setOnlyOpenNow(false);
+      setSelectedStoreId(target.id);
+      if (isStoreVitrineAuthorized(target, storeAuthMap)) {
+        setLockedPreviewStore(null);
+        setActiveStoreId(target.id);
+      } else {
+        setLockedPreviewStore(target);
+      }
+      return true;
+    };
+
+    applyHashStore();
+
+    const onPopState = () => {
+      if (window.location.pathname.replace(/\/+$/, '') === '/admin') {
+        setAdminModalOpen(true);
+        return;
+      }
+      const redirected = resolveInitialStoreRedirect(appState.stores);
+      if (redirected) {
+        setActiveCitySlug(redirected.citySlug);
+        setSelectedStoreId(redirected.storeId);
+        return;
+      }
+      if (applyHashStore()) return;
+      const slugFromUrl = readCitySlugFromUrl(citiesBySlug);
+      if (slugFromUrl && slugFromUrl !== activeCitySlug) {
+        handleSelectCity(slugFromUrl, false);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', applyHashStore);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', applyHashStore);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCitySlug, citiesBySlug, handleSelectCity, publicStores]);
+
+  function handleSelectCategory(category: FilterCategory) {
+    setSelectedCategory(category);
+    const nextList =
+      category === 'Todas'
+        ? cityStores
+        : cityStores.filter((store) => store.category === category);
+
+    if (nextList.length > 0 && !nextList.some((s) => s.id === selectedStoreId)) {
+      setSelectedStoreId(nextList[0].id);
+    } else if (nextList.length === 0) {
+      setSelectedStoreId(null);
+    }
+  }
+
+  function handleEnterStore(store: StoreItem, focus: 'encarte' | 'video' | null = null) {
+    setSelectedStoreId(store.id);
+    if (isStoreVitrineAuthorized(store, storeAuthMap)) {
+      setLockedPreviewStore(null);
+      setStoreInitialFocus(focus);
+      setActiveStoreId(store.id);
+    } else {
+      setStoreInitialFocus(null);
+      setLockedPreviewStore(store);
+    }
+  }
+
+  function handleOpenStoreById(storeId: string, focus: 'encarte' | 'video' | null = null) {
+    const found = cityStores.find((s) => s.id === storeId);
+    if (found) {
+      handleEnterStore(found, focus);
+    }
+  }
+
+  function handleFocusStoreFromAdmin(citySlug: string, storeId: string) {
+    urlLockedRef.current = true;
+    setActiveCitySlug(citySlug);
+    syncCitySlugInUrl(citySlug);
+    setSelectedCategory('Todas');
+    setOnlyOpenNow(false);
+    setActiveStoreId(null);
+    setSelectedStoreId(storeId);
+  }
+
+  const handleCloseAdmin = () => {
+    setAdminModalOpen(false);
+    if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/admin') {
+      syncCitySlugInUrl(activeCity.slug);
+    }
+  };
+
+  if (activeStore) {
+    return (
+      <>
+        <StoreDetailView
+          store={activeStore}
+          instagramUrl={getStoreInstagramUrl(
+            activeStore,
+            storeInstagramMap[activeStore.id]
+          )}
+          initialFocus={storeInitialFocus}
+          onBack={() => {
+            setActiveStoreId(null);
+            setStoreInitialFocus(null);
+            clearStoreSlugFromHash();
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  return (
+    <div
+      className={[
+        'min-h-[100dvh] lg:h-[100dvh] w-full min-w-0 max-w-full overflow-x-clip flex flex-col lg:overflow-hidden transition-colors duration-300',
+        effectiveIsDay ? 'bg-[#F8FAFC] text-[#0F172A]' : 'bg-[#0B1322] text-slate-100',
+      ].join(' ')}
+    >
+      {/* Banner Hero Oficial "Achou Local" integrado sobre a imagem panorâmica */}
+      <AchouLocalHeader
+        activeCity={activeCity}
+        cities={cities}
+        resolvedNeighborhood={resolvedNeighborhood}
+        onSelectCity={(slug) => {
+          urlLockedRef.current = true;
+          handleSelectCity(slug, true);
+        }}
+      />
+
+      {/* Barra de filtros no topo preservando pílula "Aberto agora" + categorias */}
+      <nav
+        aria-label="Filtros e categorias de lojas"
+        className={[
+          'w-full min-w-0 max-w-full shrink-0 border-b px-3 sm:px-6 py-2 z-20 transition-colors duration-300',
+          effectiveIsDay
+            ? 'bg-[#F8FAFC] border-slate-200'
+            : 'bg-[#0B1322] border-white/15',
+        ].join(' ')}
+      >
+        <div className="w-full min-w-0 max-w-7xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex-1 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full">
+            <button
+              type="button"
+              onClick={() => setOnlyOpenNow((prev) => !prev)}
+              aria-pressed={onlyOpenNow}
+              className={[
+                'min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border',
+                onlyOpenNow
+                  ? effectiveIsDay
+                    ? 'bg-[#059669] border-emerald-600 text-white shadow-sm'
+                    : 'bg-[#10B981] border-emerald-300 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.45)]'
+                  : effectiveIsDay
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/70',
+              ].join(' ')}
+            >
+              <span
+                aria-hidden="true"
+                className={[
+                  'w-2 h-2 rounded-full shrink-0',
+                  onlyOpenNow
+                    ? 'bg-white shadow-[0_0_6px_#ffffff]'
+                    : effectiveIsDay
+                      ? 'bg-[#059669]'
+                      : 'bg-[#10B981] shadow-[0_0_8px_#10B981]',
+                ].join(' ')}
+              />
+              <span>Aberto agora</span>
+            </button>
+
+            {CATEGORIES.map((category) => {
+              const isActive = selectedCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => handleSelectCategory(category)}
+                  aria-pressed={isActive}
+                  className={[
+                    'min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                    isActive
+                      ? effectiveIsDay
+                        ? 'bg-[#0284C7] text-white shadow-sm'
+                        : 'bg-[#1D4ED8] text-white shadow-sm shadow-blue-950/50'
+                      : effectiveIsDay
+                        ? 'bg-white text-[#0F172A] border border-slate-200 hover:bg-slate-100'
+                        : 'bg-slate-800/80 text-slate-100 border border-white/15 hover:bg-slate-700 hover:text-white',
+                  ].join(' ')}
+                >
+                  {category}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={[
+                'hidden md:inline-block text-xs font-medium whitespace-nowrap shrink-0 tabular-nums',
+                effectiveIsDay ? 'text-slate-600' : 'text-slate-400',
+              ].join(' ')}
+            >
+              {filteredStores.length}{' '}
+              {filteredStores.length === 1 ? 'loja' : 'lojas'}
+            </span>
+            <PWAInstallButton compact isDay={effectiveIsDay} />
+          </div>
+        </div>
+      </nav>
+
+      {/* Cards Superiores em Destaque (com botão rápido Instagram e selos configuráveis) */}
+      <AdBannersStrip
+        banners={cityBanners}
+        stores={cityStores}
+        selectedCategory={selectedCategory}
+        onlyOpenNow={onlyOpenNow}
+        isDay={effectiveIsDay}
+        onOpenStoreById={handleOpenStoreById}
+      />
+
+      {/* Mapa Vetorial 3D (Google Maps JavaScript API + Geocoding reverso para o bairro) */}
+      <AstolfoMap
+        city={activeCity}
+        cities={cities}
+        stores={cityStores}
+        activeFilterIds={activeFilterIds}
+        storeAuthMap={storeAuthMap}
+        selectedStoreId={selectedStoreId}
+        userCoords={userCoords}
+        locateSeq={locateSeq}
+        geoStatus={geoStatus}
+        geoNotice={geoNotice}
+        onDismissGeoNotice={() => setGeoNotice(null)}
+        onRequestLocation={requestUserLocation}
+        onSelectCity={(slug) => {
+          urlLockedRef.current = true;
+          handleSelectCity(slug, true);
+        }}
+        onSelectStore={(id) => {
+          setSelectedStoreId(id);
+          setDrawerExpanded(false);
+        }}
+        onEnterStore={handleEnterStore}
+        onPopoverOpenChange={(isOpen) => {
+          if (isOpen) setDrawerExpanded(false);
+        }}
+        onResolvedLocation={({ neighborhood, cityName }) => {
+          if (cityName && !urlLockedRef.current) {
+            const norm = cityName
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .toLowerCase()
+              .trim();
+            const matched = cities.find(
+              (c) =>
+                c.nome
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '')
+                  .toLowerCase()
+                  .trim() === norm
+            );
+            if (matched && matched.slug !== activeCity.slug) {
+              handleSelectCity(matched.slug, true);
+            }
+          }
+          setResolvedNeighborhood(neighborhood ?? null);
+        }}
+        isDayOverride={isDayOverride}
+        themeMode={themeMode}
+        onCycleTheme={handleCycleTheme}
+        onWeatherChange={handleWeatherChange}
+      />
+
+      {/* Gaveta Inferior Recolhível + Botão "Anunciar ↗" */}
+      <StoreDrawer
+        stores={filteredStores}
+        openCount={openCityStoresCount}
+        storeAuthMap={storeAuthMap}
+        selectedStoreId={selectedStoreId}
+        expanded={drawerExpanded}
+        onToggleExpanded={() => setDrawerExpanded((prev) => !prev)}
+        onOpenPlans={() => setPlansModalOpen(true)}
+        onFocusStore={(store) => {
+          setSelectedStoreId(store.id);
+          setDrawerExpanded(false);
+        }}
+        onEnterStore={handleEnterStore}
+      />
+
+      {/* Barra Inferior Fixa de Utilidade Pública (Farmácias) + botão discreto de cadeado Admin */}
+      <PharmacyTickerBar
+        title={utilityBarData.title}
+        stores={utilityBarData.stores}
+        isDay={effectiveIsDay}
+        onFocusStore={(store) => {
+          setSelectedStoreId(store.id);
+          setDrawerExpanded(false);
+        }}
+        onOpenAdmin={() => setAdminModalOpen(true)}
+      />
+
+      {plansModalOpen && (
+        <SubscriberAreaModal
+          city={activeCity}
+          onClose={() => setPlansModalOpen(false)}
+        />
+      )}
+
+      {adminModalOpen && (
+        <AdminPanelModal
+          state={appState}
+          activeCitySlug={activeCity.slug}
+          onUpdateState={handleUpdateAppState}
+          onResetAll={handleResetAppState}
+          onFocusStoreOnMap={handleFocusStoreFromAdmin}
+          onClose={handleCloseAdmin}
+        />
+      )}
+
+      {lockedPreviewStore && (
+        <div
+          className="fixed inset-0 z-[850] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vitrine aguardando ativação"
+          onClick={() => setLockedPreviewStore(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-amber-400/35 shadow-2xl p-5 text-slate-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5 text-amber-400" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    Vitrine em preparação
+                  </span>
+                  <h2 className="text-base font-bold text-white leading-snug">
+                    {lockedPreviewStore.name}
+                  </h2>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setLockedPreviewStore(null)}
+                aria-label="Fechar aviso"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs text-slate-300 leading-relaxed">
+              Este estabelecimento já está marcado no mapa de{' '}
+              <strong className="text-white">{formatCityDisplay(activeCity)}</strong>, mas
+              sua página completa ainda aguarda liberação do administrador do{' '}
+              <strong className="text-white">Achou Local</strong>.
+            </p>
+
+            <div className="mt-4 flex flex-col sm:flex-row gap-2">
+              <a
+                href={`https://wa.me/5532999358006?text=${encodeURIComponent(
+                  `Olá! Quero ativar/contratar a página vitrine de ${lockedPreviewStore.name} em ${formatCityDisplay(activeCity)} no Achou Local.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 min-h-[40px] px-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Sou o comerciante · Ativar página</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLockedPreviewStore(null);
+                  setAdminModalOpen(true);
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Admin</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}
