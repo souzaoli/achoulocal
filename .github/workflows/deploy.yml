@@ -17,7 +17,7 @@ jobs:
           node-version: 20
       - run: npm install --legacy-peer-deps
       - run: npm run build -- --base=/achoulocal/
-       env:
+        env:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
       - uses: actions/upload-pages-artifact@v3
         with:
