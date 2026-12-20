@@ -9,6 +9,11 @@ import {
   syncCitySlugInUrl,
 } from './data/cities';
 import {
+  ACTIVE_ASTOLFO_PHARMACY_IDS,
+  getTodayPharmacyDuty,
+  type PharmacyDutyEntry,
+} from './data/pharmacyDuty2027';
+import {
   CATEGORIES,
   getStoreInstagramUrl,
   isStoreOpenNow,
@@ -190,12 +195,31 @@ export default function App() {
     [appState.banners, activeCity.slug]
   );
 
+  const [todayDuty, setTodayDuty] = useState<PharmacyDutyEntry | null>(() =>
+    getTodayPharmacyDuty()
+  );
+
+  useEffect(() => {
+    const refreshDuty = () => setTodayDuty(getTodayPharmacyDuty());
+    refreshDuty();
+    const intervalId = window.setInterval(refreshDuty, 15 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
   // Barra de utilidade pública inferior configurável por cidade (padrão: FARMÁCIAS)
   const utilityBarData = useMemo(() => {
     const cfg = appState.utilityBars[activeCity.slug];
     const title = cfg?.title?.trim() || 'FARMÁCIAS';
+    const storeMap = new Map(cityStores.map((s) => [s.id, s]));
+
+    if (activeCity.slug === 'astolfo-dutra-mg') {
+      const registeredPharmacies = ACTIVE_ASTOLFO_PHARMACY_IDS.map((id) =>
+        storeMap.get(id)
+      ).filter((s): s is ManagedStoreItem => Boolean(s));
+      return { title, stores: registeredPharmacies };
+    }
+
     if (cfg && cfg.storeIds.length > 0) {
-      const storeMap = new Map(cityStores.map((s) => [s.id, s]));
       const ordered = cfg.storeIds
         .map((id) => storeMap.get(id))
         .filter((s): s is ManagedStoreItem => Boolean(s));
@@ -206,6 +230,8 @@ export default function App() {
       stores: cityStores.filter((s) => s.category === 'Farmácia'),
     };
   }, [appState.utilityBars, activeCity.slug, cityStores]);
+
+  const activeCityDuty = activeCity.slug === 'astolfo-dutra-mg' ? todayDuty : null;
 
   const activeStore = useMemo(
     () => publicStores.find((store) => store.id === activeStoreId) ?? null,
@@ -610,6 +636,19 @@ export default function App() {
         title={utilityBarData.title}
         stores={utilityBarData.stores}
         isDay={effectiveIsDay}
+        dutyEntry={activeCityDuty}
+        onSelectDuty={(entry) => {
+          if (!entry.storeId) return;
+          const target = cityStores.find((s) => s.id === entry.storeId);
+          if (!target) return;
+          setSelectedStoreId(target.id);
+          setDrawerExpanded(false);
+          if (isStoreVitrineAuthorized(target, storeAuthMap)) {
+            setLockedPreviewStore(null);
+            setStoreInitialFocus(null);
+            setActiveStoreId(target.id);
+          }
+        }}
         onFocusStore={(store) => {
           setSelectedStoreId(store.id);
           setDrawerExpanded(false);

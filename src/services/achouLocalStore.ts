@@ -1,4 +1,5 @@
 import { CITIES, type CityConfig } from '../data/cities';
+import { ACTIVE_ASTOLFO_PHARMACY_IDS } from '../data/pharmacyDuty2027';
 import {
   SPONSORED_BANNERS,
   STORES,
@@ -119,6 +120,19 @@ export interface AchouLocalState {
 
 const STATE_STORAGE_KEY = 'achou_local_data_v1';
 const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
+const STORE_SEED_SYNC_KEY = 'achou_local_seed_sync_astolfo_v2';
+const UTILITY_SYNC_KEY = 'achou_local_utility_sync_v2';
+
+const SYNCED_ASTOLFO_IDS = new Set([
+  'quitanda-do-tico',
+  'oliveira-gardens',
+  'portoclin',
+  'pet-shop-e-o-bicho',
+  'drogaria-ideal',
+  'bar-e-espetaria-do-juninho',
+  'farma-center',
+  'drogaria-portuense',
+]);
 
 // Credenciais configuradas pelo proprietário para acesso local ao painel
 const ADMIN_USER = 'gilbertosouza';
@@ -195,9 +209,14 @@ export function buildDefaultState(): AchouLocalState {
 
   const utilityBars: Record<string, UtilityBarConfig> = {};
   for (const city of cities) {
-    const cityPharmacies = stores
-      .filter((s) => s.city_slug === city.slug && s.category === 'Farmácia')
-      .map((s) => s.id);
+    const cityPharmacies =
+      city.slug === 'astolfo-dutra-mg'
+        ? ACTIVE_ASTOLFO_PHARMACY_IDS.filter((id) =>
+            stores.some((s) => s.id === id && s.city_slug === city.slug)
+          )
+        : stores
+            .filter((s) => s.city_slug === city.slug && s.category === 'Farmácia')
+            .map((s) => s.id);
     utilityBars[city.slug] = {
       title: 'FARMÁCIAS',
       storeIds: cityPharmacies,
@@ -239,21 +258,85 @@ export function loadAchouLocalState(): AchouLocalState {
         : defaults.cities;
 
     // Garante que lojas novas do catálogo estático apareçam mesmo se houver estado salvo antigo
+    // e aplica uma única vez a atualização cadastral dos 8 estabelecimentos reais de Astolfo Dutra
     let stores: ManagedStoreItem[] = defaults.stores;
     if (Array.isArray(parsed.stores) && parsed.stores.length > 0) {
+      const defaultsById = new Map(defaults.stores.map((d) => [d.id, d]));
+      const needsAstolfoSync = window.localStorage.getItem(STORE_SEED_SYNC_KEY) !== '1';
       const savedIds = new Set(parsed.stores.map((s) => s.id));
       const missingDefaults = defaults.stores.filter((s) => !savedIds.has(s.id));
-      stores = [...parsed.stores, ...missingDefaults].map((s) => ({
-        ...s,
-        slug: s.slug || s.id,
-        status:
-          s.status === 'pendente' ||
-          s.status === 'ativo' ||
-          s.status === 'teste' ||
-          s.status === 'pausado'
-            ? s.status
-            : 'ativo',
-      }));
+
+      stores = [...parsed.stores, ...missingDefaults].map((s) => {
+        const fresh = defaultsById.get(s.id);
+        const merged: ManagedStoreItem =
+          needsAstolfoSync && fresh && SYNCED_ASTOLFO_IDS.has(s.id)
+            ? {
+                ...s,
+                name: fresh.name,
+                lat: fresh.lat,
+                lng: fresh.lng,
+                address: fresh.address,
+                facadeCaption: fresh.facadeCaption,
+                hoursText: fresh.hoursText,
+                schedule: fresh.schedule,
+                serviceInfo: fresh.serviceInfo,
+                deal: {
+                  ...s.deal,
+                  description: fresh.deal.description,
+                  unit: fresh.deal.unit,
+                },
+                telefone: fresh.telefone,
+                landlineDisplay: fresh.landlineDisplay,
+                whatsapp: fresh.whatsapp,
+                whatsappNumber: fresh.whatsappNumber,
+                whatsappDisplay: fresh.whatsappDisplay,
+                instagram: fresh.instagram,
+                instagramUrl: fresh.instagramUrl,
+                externalContactUrl: fresh.externalContactUrl,
+                sellerName: fresh.sellerName,
+              }
+            : s;
+
+        return {
+          ...merged,
+          slug: merged.slug || merged.id,
+          status:
+            merged.status === 'pendente' ||
+            merged.status === 'ativo' ||
+            merged.status === 'teste' ||
+            merged.status === 'pausado'
+              ? merged.status
+              : 'ativo',
+        };
+      });
+
+      if (needsAstolfoSync) {
+        const defaultBannersById = new Map(defaults.banners.map((b) => [b.id, b]));
+        const syncedBanners = Array.isArray(parsed.banners)
+          ? parsed.banners.map((b) => {
+              const freshBanner = defaultBannersById.get(b.id);
+              if (freshBanner && SYNCED_ASTOLFO_IDS.has(b.storeId)) {
+                return {
+                  ...b,
+                  subtitle: freshBanner.subtitle,
+                  accentLabel: freshBanner.accentLabel,
+                  whatsappUrl: freshBanner.whatsappUrl ?? b.whatsappUrl,
+                };
+              }
+              return b;
+            })
+          : defaults.banners;
+        try {
+          window.localStorage.setItem(
+            STATE_STORAGE_KEY,
+            JSON.stringify({ ...parsed, stores, banners: syncedBanners })
+          );
+          window.localStorage.setItem(STORE_SEED_SYNC_KEY, '1');
+        } catch {
+          // Ignore storage quota errors
+        }
+        parsed.banners = syncedBanners;
+      }
     }
 
     const banners: ManagedBanner[] =
@@ -267,6 +350,35 @@ export function loadAchouLocalState(): AchouLocalState {
         ? parsed.utilityBars
         : {}),
     };
+
+    const allowedAstolfoSet = new Set(ACTIVE_ASTOLFO_PHARMACY_IDS);
+    const needsUtilitySync = window.localStorage.getItem(UTILITY_SYNC_KEY) !== '1';
+    if (needsUtilitySync && utilityBars['astolfo-dutra-mg']) {
+      const cleanedIds = ACTIVE_ASTOLFO_PHARMACY_IDS.filter((id) =>
+        stores.some((s) => s.id === id && s.city_slug === 'astolfo-dutra-mg')
+      );
+      utilityBars['astolfo-dutra-mg'] = {
+        ...utilityBars['astolfo-dutra-mg'],
+        title: utilityBars['astolfo-dutra-mg'].title || 'FARMÁCIAS',
+        storeIds: cleanedIds,
+      };
+      try {
+        window.localStorage.setItem(
+          STATE_STORAGE_KEY,
+          JSON.stringify({ ...parsed, cities, stores, banners, utilityBars })
+        );
+        window.localStorage.setItem(UTILITY_SYNC_KEY, '1');
+      } catch {
+        // Ignore storage quota errors
+      }
+    } else if (utilityBars['astolfo-dutra-mg']) {
+      utilityBars['astolfo-dutra-mg'] = {
+        ...utilityBars['astolfo-dutra-mg'],
+        storeIds: utilityBars['astolfo-dutra-mg'].storeIds.filter((id) =>
+          allowedAstolfoSet.has(id)
+        ),
+      };
+    }
 
     return { cities, stores, banners, utilityBars };
   } catch {

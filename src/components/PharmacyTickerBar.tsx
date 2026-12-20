@@ -1,10 +1,66 @@
 import { Lock, MessageCircle, Phone } from 'lucide-react';
 import { buildPhoneHref, buildWhatsAppLink, hasDirectWhatsApp, type StoreItem } from '../data/stores';
+import type { PharmacyDutyEntry } from '../data/pharmacyDuty2027';
+
+interface DutyTodayPillProps {
+  entry: PharmacyDutyEntry | null | undefined;
+  isDay: boolean;
+  onSelect?: (entry: PharmacyDutyEntry) => void;
+}
+
+function DutyTodayPill({ entry, isDay, onSelect }: DutyTodayPillProps) {
+  if (!entry) return null;
+
+  const isInteractive = Boolean(entry.storeId && onSelect);
+  const label = `Plantão hoje: ${entry.displayName}`;
+  const baseClass = [
+    'inline-flex items-center gap-1.5 h-5 sm:h-6 px-2 rounded-full text-[10px] sm:text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors',
+    isDay
+      ? 'bg-amber-300 text-slate-950 border-amber-500/70'
+      : 'bg-rose-500/25 text-rose-100 border-rose-400/55',
+    isInteractive ? 'cursor-pointer hover:brightness-110' : '',
+  ].join(' ');
+
+  if (isInteractive) {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect?.(entry)}
+        title={`Focar ${entry.displayName} no mapa`}
+        className={baseClass}
+      >
+        <span
+          aria-hidden="true"
+          className={[
+            'w-1.5 h-1.5 rounded-full shrink-0 animate-pulse',
+            isDay ? 'bg-rose-600' : 'bg-rose-400',
+          ].join(' ')}
+        />
+        <span>{label}</span>
+      </button>
+    );
+  }
+
+  return (
+    <span className={baseClass}>
+      <span
+        aria-hidden="true"
+        className={[
+          'w-1.5 h-1.5 rounded-full shrink-0',
+          isDay ? 'bg-rose-600' : 'bg-rose-400',
+        ].join(' ')}
+      />
+      <span>{label}</span>
+    </span>
+  );
+}
 
 interface PharmacyTickerBarProps {
   title?: string;
   stores: StoreItem[];
   isDay?: boolean;
+  dutyEntry?: PharmacyDutyEntry | null;
+  onSelectDuty?: (entry: PharmacyDutyEntry) => void;
   onFocusStore: (store: StoreItem) => void;
   onOpenAdmin?: () => void;
 }
@@ -13,6 +69,8 @@ export function PharmacyTickerBar({
   title = 'FARMÁCIAS',
   stores,
   isDay = false,
+  dutyEntry = null,
+  onSelectDuty,
   onFocusStore,
   onOpenAdmin,
 }: PharmacyTickerBarProps) {
@@ -42,6 +100,7 @@ export function PharmacyTickerBar({
             isDay ? 'text-blue-50' : 'text-cyan-100',
           ].join(' ')}
         >
+          <DutyTodayPill entry={dutyEntry} isDay={isDay} onSelect={onSelectDuty} />
           {stores.length === 0 ? (
             <span className={isDay ? 'text-blue-100/85 whitespace-nowrap' : 'text-cyan-200/80 whitespace-nowrap'}>
               Consulte estabelecimentos selecionando a cidade no topo.

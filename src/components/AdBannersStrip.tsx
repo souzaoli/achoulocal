@@ -37,6 +37,9 @@ export function AdBannersStrip({
   onOpenStoreById,
 }: AdBannersStripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const activeIndexRef = useRef(0);
+  const programmaticScrollUntilRef = useRef(0);
+  const resumeTimerRef = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
@@ -59,11 +62,48 @@ export function AdBannersStrip({
   }, [banners, stores, selectedCategory, onlyOpenNow]);
 
   useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (resumeTimerRef.current !== null) {
+        window.clearTimeout(resumeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    activeIndexRef.current = 0;
     setActiveIndex(0);
     if (scrollRef.current) {
+      programmaticScrollUntilRef.current = Date.now() + 250;
       scrollRef.current.scrollTo({ left: 0, behavior: 'auto' });
     }
   }, [selectedCategory, onlyOpenNow, banners.length]);
+
+  const pauseImmediately = useCallback(() => {
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    setIsPaused(true);
+  }, []);
+
+  const resumeAfterDelay = useCallback((delayMs = 0) => {
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    if (delayMs <= 0) {
+      setIsPaused(false);
+      return;
+    }
+    resumeTimerRef.current = window.setTimeout(() => {
+      resumeTimerRef.current = null;
+      setIsPaused(false);
+    }, delayMs);
+  }, []);
 
   const scrollToSlide = useCallback(
     (index: number) => {
@@ -74,8 +114,12 @@ export function AdBannersStrip({
       if (card) {
         const track = el.firstElementChild as HTMLElement | null;
         const padLeft = track ? parseFloat(getComputedStyle(track).paddingLeft) || 0 : 0;
-        el.scrollTo({ left: Math.max(0, card.offsetLeft - padLeft), behavior: 'smooth' });
+        const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        const targetLeft = Math.min(maxScrollLeft, Math.max(0, card.offsetLeft - padLeft));
+        programmaticScrollUntilRef.current = Date.now() + 700;
+        el.scrollTo({ left: targetLeft, behavior: 'smooth' });
       }
+      activeIndexRef.current = clamped;
       setActiveIndex(clamped);
     },
     [orderedBanners.length]
@@ -90,22 +134,14 @@ export function AdBannersStrip({
       return;
     }
     const timer = window.setInterval(() => {
-      setActiveIndex((prev) => {
-        const next = (prev + 1) % orderedBanners.length;
-        const el = scrollRef.current;
-        const card = el?.querySelector<HTMLElement>(`[data-banner-idx="${next}"]`);
-        if (el && card) {
-          const track = el.firstElementChild as HTMLElement | null;
-          const padLeft = track ? parseFloat(getComputedStyle(track).paddingLeft) || 0 : 0;
-          el.scrollTo({ left: Math.max(0, card.offsetLeft - padLeft), behavior: 'smooth' });
-        }
-        return next;
-      });
-    }, 5500);
+      const next = (activeIndexRef.current + 1) % orderedBanners.length;
+      scrollToSlide(next);
+    }, 4500);
     return () => window.clearInterval(timer);
-  }, [orderedBanners.length, isPaused]);
+  }, [orderedBanners.length, isPaused, scrollToSlide]);
 
   function handleScroll() {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     const cards = Array.from(el.querySelectorAll<HTMLElement>('[data-banner-idx]'));
@@ -120,7 +156,10 @@ export function AdBannersStrip({
         bestIdx = idx;
       }
     });
-    setActiveIndex(bestIdx);
+    if (bestIdx !== activeIndexRef.current) {
+      activeIndexRef.current = bestIdx;
+      setActiveIndex(bestIdx);
+    }
   }
 
   if (orderedBanners.length === 0) return null;
@@ -130,12 +169,13 @@ export function AdBannersStrip({
   return (
     <section
       aria-label="Carrossel Anúncio Master de promoções e novidades"
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
-      onTouchStart={() => setIsPaused(true)}
-      onTouchEnd={() => setIsPaused(false)}
-      onFocusCapture={() => setIsPaused(true)}
-      onBlurCapture={() => setIsPaused(false)}
+      onMouseEnter={pauseImmediately}
+      onMouseLeave={() => resumeAfterDelay(0)}
+      onTouchStart={pauseImmediately}
+      onTouchEnd={() => resumeAfterDelay(2500)}
+      onTouchCancel={() => resumeAfterDelay(2500)}
+      onFocusCapture={pauseImmediately}
+      onBlurCapture={() => resumeAfterDelay(0)}
       className={[
         'w-full min-w-0 max-w-full shrink-0 border-b pt-2 pb-1.5 transition-colors duration-300',
         isDay
