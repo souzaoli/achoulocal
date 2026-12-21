@@ -256,12 +256,19 @@ export function AdBannersStrip({
                       : 'w-[min(90vw,540px)] sm:w-[540px] lg:w-[590px]',
                   ].join(' ')}
                 >
-                  <img
-                    src={resolveBannerAssetUrl(banner.imageUrl)}
-                    alt={banner.title}
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
+                  {resolveBannerAssetUrl(banner.imageUrl) ? (
+                    <img
+                      src={resolveBannerAssetUrl(banner.imageUrl)}
+                      alt={banner.title}
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-gradient-to-br from-slate-800 via-slate-900 to-cyan-950"
+                    />
+                  )}
 
                   {/* Scrim escuro forte à esquerda para leitura AAA/AA sobre qualquer foto */}
                   <div

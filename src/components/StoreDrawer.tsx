@@ -208,14 +208,21 @@ export function StoreDrawer({
             <div className="w-12 h-12 rounded-xl bg-rose-500/15 border border-rose-400/35 flex items-center justify-center shrink-0 text-rose-200 font-extrabold text-xs">
               +
             </div>
-          ) : (
-            <img
-              src={store.logoUrl ?? store.facadePhoto}
-              alt={store.name}
-              referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-white/10 shrink-0"
-            />
-          )}
+          ) : (() => {
+            const thumbSrc = store.logoUrl?.trim() || store.facadePhoto?.trim() || '';
+            return thumbSrc ? (
+              <img
+                src={thumbSrc}
+                alt={store.name}
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-white/10 shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-slate-800 border border-white/10 flex items-center justify-center shrink-0 text-slate-300 font-extrabold text-xs">
+                {store.name.slice(0, 2).toUpperCase()}
+              </div>
+            );
+          })()}
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[10.5px]">

@@ -2,6 +2,7 @@ export interface CityConfig {
   slug: string;
   nome: string;
   uf: string;
+  codigoIbge?: number;
   latitude: number;
   longitude: number;
   zoom: number;

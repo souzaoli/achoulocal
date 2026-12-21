@@ -27,6 +27,12 @@ import { AchouLocalHeader, type ThemeMode } from './components/AchouLocalHeader'
 import { AdBannersStrip } from './components/AdBannersStrip';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AstolfoMap } from './components/AstolfoMap';
+import { CidadeEmImplantacaoCard } from './components/CidadeEmImplantacaoCard';
+import {
+  LegalFooterBar,
+  LegalModal,
+  type LegalModalType,
+} from './components/LegalModals';
 import { PharmacyTickerBar } from './components/PharmacyTickerBar';
 import { StoreDetailView } from './components/StoreDetailView';
 import { StoreDrawer } from './components/StoreDrawer';
@@ -40,9 +46,17 @@ import {
   loadAchouLocalState,
   resetAchouLocalState,
   saveAchouLocalState,
+  slugifyText,
   type AchouLocalState,
+  type CityRecord,
   type ManagedStoreItem,
 } from './services/achouLocalStore';
+import {
+  normalizeIbgeSearch,
+  resolveMunicipalityCoordinates,
+  reverseGeocodeCityNominatim,
+  type IbgeMunicipality,
+} from './services/ibge';
 import {
   isStoreVitrineAuthorized,
   loadStoreAuthorizationMap,
@@ -76,6 +90,8 @@ export default function App() {
   const [activeCitySlug, setActiveCitySlug] = useState<string>(
     initialRedirect?.citySlug ?? initialUrlSlug ?? DEFAULT_CITY_SLUG
   );
+  const [previewCity, setPreviewCity] = useState<CityRecord | null>(null);
+  const [resolvingCity, setResolvingCity] = useState<boolean>(false);
   const [resolvedNeighborhood, setResolvedNeighborhood] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<FilterCategory>('Todas');
   const [onlyOpenNow, setOnlyOpenNow] = useState<boolean>(false);
@@ -102,6 +118,7 @@ export default function App() {
     return isPathAdmin || isQueryAdmin;
   });
   const [lockedPreviewStore, setLockedPreviewStore] = useState<StoreItem | null>(null);
+  const [legalModalType, setLegalModalType] = useState<LegalModalType | null>(null);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'auto';
@@ -152,16 +169,19 @@ export default function App() {
 
   const activeCity =
     cities.find((c) => c.slug === activeCitySlug) ??
+    (previewCity && previewCity.slug === activeCitySlug ? previewCity : null) ??
     cities.find((c) => c.slug === DEFAULT_CITY_SLUG) ??
     cities[0];
 
-  // Exibe apenas lojas ativas ou em teste na vitrine pública
+  // Regra de segurança: mapa público, busca e banners exibem EXCLUSIVAMENTE comércios com status 'ativo'
   const publicStores = useMemo(
-    () =>
-      appState.stores.filter(
-        (store) => store.status === 'ativo' || store.status === 'teste'
-      ),
+    () => appState.stores.filter((store) => store.status === 'ativo'),
     [appState.stores]
+  );
+
+  const activeStoreIdsSet = useMemo(
+    () => new Set(publicStores.map((s) => s.id)),
+    [publicStores]
   );
 
   const cityStores = useMemo(() => {
@@ -169,9 +189,10 @@ export default function App() {
     if (activeCity.slug !== 'astolfo-dutra-mg') {
       return baseStores;
     }
-    const existingIds = new Set(baseStores.map((s) => s.id));
+    // Verifica em appState.stores (todas) para não ressuscitar farmácias pausadas/pendentes/excluídas do ADM
+    const allKnownIds = new Set(appState.stores.map((s) => s.id));
     const dutyExtras = NON_REGISTERED_DUTY_PHARMACIES.filter(
-      (p) => !existingIds.has(p.id)
+      (p) => !allKnownIds.has(p.id)
     ).map(
       (p): ManagedStoreItem => ({
         ...p,
@@ -180,7 +201,7 @@ export default function App() {
       })
     );
     return [...baseStores, ...dutyExtras];
-  }, [publicStores, activeCity.slug]);
+  }, [publicStores, appState.stores, activeCity.slug]);
 
   const [todayDuty, setTodayDuty] = useState<PharmacyDutyEntry | null>(() =>
     getTodayPharmacyDuty()
@@ -203,7 +224,20 @@ export default function App() {
     [simulatedDutyDate, todayDuty]
   );
 
-  const activeCityDuty = activeCity.slug === 'astolfo-dutra-mg' ? effectiveDuty : null;
+  const activeCityDuty = useMemo(() => {
+    if (activeCity.slug !== 'astolfo-dutra-mg' || !effectiveDuty) return null;
+    if (effectiveDuty.storeId) {
+      const managed = appState.stores.find((s) => s.id === effectiveDuty.storeId);
+      if (managed && managed.status !== 'ativo') return null;
+    }
+    return effectiveDuty;
+  }, [activeCity.slug, effectiveDuty, appState.stores]);
+
+  // Transição automática de "Cidade em implantação":
+  // exibe card de lançamento somente quando NÃO está marcada como ativa no ADM E possui 0 comércios ativos.
+  // Assim que for marcada como ativa OU tiver >= 1 comércio ativo, o card some automaticamente.
+  const isCityInImplantation =
+    activeCity.status !== 'ativa' && cityStores.length === 0;
 
   const filteredStores = useMemo(() => {
     return cityStores.filter((store) => {
@@ -226,9 +260,15 @@ export default function App() {
   const cityBanners = useMemo(
     () =>
       appState.banners
-        .filter((banner) => banner.city_slug === activeCity.slug)
+        .filter((banner) => {
+          if (banner.city_slug !== activeCity.slug) return false;
+          if ((banner.status ?? 'ativo') !== 'ativo') return false;
+          const targetId = banner.storeSlug ?? banner.storeId;
+          if (!targetId) return false;
+          return activeStoreIdsSet.has(targetId) || activeStoreIdsSet.has(banner.storeId);
+        })
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
-    [appState.banners, activeCity.slug]
+    [appState.banners, activeCity.slug, activeStoreIdsSet]
   );
 
   // Barra de utilidade pública inferior: em Astolfo Dutra exibe TODAS as 8 drogarias do rodízio
@@ -267,6 +307,38 @@ export default function App() {
     [cityStores, selectedStoreId]
   );
 
+  // Limpa seleções caso uma loja seja pausada, colocada em pendente ou excluída no ADM
+  useEffect(() => {
+    if (activeStoreId && !activeStoreIdsSet.has(activeStoreId)) {
+      setActiveStoreId(null);
+      clearStoreSlugFromHash();
+    }
+    if (lockedPreviewStore && !activeStoreIdsSet.has(lockedPreviewStore.id)) {
+      setLockedPreviewStore(null);
+    }
+    if (selectedStoreId && !cityStores.some((s) => s.id === selectedStoreId)) {
+      setSelectedStoreId(null);
+    }
+  }, [activeStoreId, lockedPreviewStore, selectedStoreId, activeStoreIdsSet, cityStores]);
+
+  // Qualquer solicitação enviada por formulário público entra sempre como Pendente de Aprovação
+  const handleSubmitPendingStore = useCallback(
+    (store: ManagedStoreItem) => {
+      handleUpdateAppState((prev) => ({
+        ...prev,
+        stores: [
+          {
+            ...store,
+            status: 'pendente',
+            vitrineAutorizada: false,
+          },
+          ...prev.stores,
+        ],
+      }));
+    },
+    [handleUpdateAppState]
+  );
+
   // SEO automático (<title>, <meta name="description"> e JSON-LD LocalBusiness / WebApplication)
   useEffect(() => {
     const seoTargetStore = activeStore ?? focusedStore;
@@ -280,6 +352,7 @@ export default function App() {
   const handleSelectCity = useCallback(
     (slug: string, updateUrl = true) => {
       if (!cities.some((c) => c.slug === slug)) return;
+      setPreviewCity(null);
       setActiveCitySlug(slug);
       setResolvedNeighborhood(null);
       setSelectedCategory('Todas');
@@ -293,6 +366,63 @@ export default function App() {
       }
     },
     [cities]
+  );
+
+  const handleSelectNationalCity = useCallback(
+    async (mun: IbgeMunicipality) => {
+      const slug = slugifyText(`${mun.nome}-${mun.uf}`);
+      const normName = normalizeIbgeSearch(mun.nome);
+      const ufUpper = mun.uf.trim().toUpperCase();
+      const existing = cities.find(
+        (c) =>
+          (c.codigoIbge !== undefined && c.codigoIbge === mun.id) ||
+          c.slug === slug ||
+          (normalizeIbgeSearch(c.nome) === normName && c.uf.toUpperCase() === ufUpper)
+      );
+
+      urlLockedRef.current = true;
+      manualCityOverrideRef.current = true;
+
+      if (existing) {
+        handleSelectCity(existing.slug, true);
+        return;
+      }
+
+      setResolvingCity(true);
+      try {
+        const coords = await resolveMunicipalityCoordinates(mun.nome, mun.uf);
+        const resolvedLat = coords?.latitude ?? -14.235;
+        const resolvedLng = coords?.longitude ?? -51.9253;
+        const transientCity: CityRecord = {
+          slug,
+          nome: mun.nome,
+          uf: ufUpper,
+          codigoIbge: mun.id,
+          latitude: resolvedLat,
+          longitude: resolvedLng,
+          zoom: coords ? 15 : 5,
+          gpsRadiusKm: 15,
+          status: 'em_implantacao',
+          headerMode: 'galeria3d',
+          gallery3dPreset: 'maquete-achou-local',
+          banner_cidade_url: null,
+          skylinePreset: 'default',
+          customSkylineSvg: null,
+        };
+        setPreviewCity(transientCity);
+        setActiveCitySlug(slug);
+        setResolvedNeighborhood(null);
+        setSelectedCategory('Todas');
+        setOnlyOpenNow(false);
+        setDrawerExpanded(false);
+        setSelectedStoreId(null);
+        setActiveStoreId(null);
+        setGeoNotice(null);
+      } finally {
+        setResolvingCity(false);
+      }
+    },
+    [cities, handleSelectCity]
   );
 
   const requestUserLocation = useCallback(
@@ -313,7 +443,7 @@ export default function App() {
       setGeoStatus('locating');
 
       navigator.geolocation.getCurrentPosition(
-        (position) => {
+        async (position) => {
           const lat = position.coords.latitude;
           const lng = position.coords.longitude;
           setUserCoords([lat, lng]);
@@ -323,20 +453,76 @@ export default function App() {
             return;
           }
 
+          const implantedOnly = cities.filter((c) => c.status === 'ativa');
           const radiusKm = activeCity.gpsRadiusKm || 15;
-          const nearest = findNearestCityWithinRadius(lat, lng, cities, radiusKm);
-          if (nearest) {
-            if (nearest.city.slug !== activeCity.slug) {
-              handleSelectCity(nearest.city.slug, true);
+          const nearestImplanted = findNearestCityWithinRadius(
+            lat,
+            lng,
+            implantedOnly,
+            radiusKm
+          );
+
+          if (nearestImplanted) {
+            if (nearestImplanted.city.slug !== activeCity.slug) {
+              handleSelectCity(nearestImplanted.city.slug, true);
             } else {
               setGeoNotice(null);
             }
             if (userInitiated) {
               setLocateSeq((n) => n + 1);
             }
+            return;
+          }
+
+          // Cidade fora das implantadas: identifica município/UF via Nominatim (cache local)
+          // e centraliza o mapa exatamente nas ruas reais da posição GPS do usuário
+          const detected = await reverseGeocodeCityNominatim(lat, lng);
+          if (detected) {
+            const normName = normalizeIbgeSearch(detected.nome);
+            const ufUpper = detected.uf.trim().toUpperCase();
+            const slug = slugifyText(`${detected.nome}-${ufUpper}`);
+            const matchedExisting = cities.find(
+              (c) =>
+                c.slug === slug ||
+                (normalizeIbgeSearch(c.nome) === normName &&
+                  c.uf.trim().toUpperCase() === ufUpper)
+            );
+
+            if (matchedExisting && matchedExisting.status === 'ativa') {
+              handleSelectCity(matchedExisting.slug, true);
+              setLocateSeq((n) => n + 1);
+              return;
+            }
+
+            const transientGpsCity: CityRecord = {
+              slug: matchedExisting?.slug ?? slug,
+              nome: matchedExisting?.nome ?? detected.nome,
+              uf: matchedExisting?.uf ?? ufUpper,
+              codigoIbge: matchedExisting?.codigoIbge,
+              latitude: lat,
+              longitude: lng,
+              zoom: 16,
+              gpsRadiusKm: 15,
+              status: 'em_implantacao',
+              headerMode: 'galeria3d',
+              gallery3dPreset: 'maquete-achou-local',
+              banner_cidade_url: null,
+              skylinePreset: 'default',
+              customSkylineSvg: null,
+            };
+            setPreviewCity(transientGpsCity);
+            setActiveCitySlug(transientGpsCity.slug);
+            setResolvedNeighborhood(detected.neighborhood);
+            setSelectedCategory('Todas');
+            setOnlyOpenNow(false);
+            setDrawerExpanded(false);
+            setSelectedStoreId(null);
+            setActiveStoreId(null);
+            setGeoNotice(null);
+            setLocateSeq((n) => n + 1);
           } else {
             setGeoNotice(
-              `Sua localização está fora do raio de ${radiusKm} km das cidades cadastradas. Exibindo ${formatCityDisplay(activeCity)}.`
+              `Não foi possível identificar sua cidade pelo GPS. Exibindo ${formatCityDisplay(activeCity)}.`
             );
           }
         },
@@ -504,110 +690,120 @@ export default function App() {
         activeCity={activeCity}
         cities={cities}
         resolvedNeighborhood={resolvedNeighborhood}
+        isCityInImplantation={isCityInImplantation}
+        userCoords={userCoords}
+        geoStatus={geoStatus}
+        resolvingCity={resolvingCity}
+        onRequestLocation={requestUserLocation}
         onSelectCity={(slug) => {
           urlLockedRef.current = true;
           manualCityOverrideRef.current = true;
           handleSelectCity(slug, true);
         }}
+        onSelectNationalCity={handleSelectNationalCity}
       />
 
       {/* Barra de filtros no topo preservando pílula "Aberto agora" + categorias */}
-      <nav
-        aria-label="Filtros e categorias de lojas"
-        className={[
-          'w-full min-w-0 max-w-full shrink-0 border-b px-3 sm:px-6 py-2 z-20 transition-colors duration-300',
-          effectiveIsDay
-            ? 'bg-[#F8FAFC] border-slate-200'
-            : 'bg-[#0B1322] border-white/15',
-        ].join(' ')}
-      >
-        <div className="w-full min-w-0 max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex-1 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full">
-            <button
-              type="button"
-              onClick={() => setOnlyOpenNow((prev) => !prev)}
-              aria-pressed={onlyOpenNow}
-              className={[
-                'min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border',
-                onlyOpenNow
-                  ? effectiveIsDay
-                    ? 'bg-[#059669] border-emerald-600 text-white shadow-sm'
-                    : 'bg-[#10B981] border-emerald-300 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.45)]'
-                  : effectiveIsDay
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                    : 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/70',
-              ].join(' ')}
-            >
-              <span
-                aria-hidden="true"
+      {!isCityInImplantation && (
+        <nav
+          aria-label="Filtros e categorias de lojas"
+          className={[
+            'w-full min-w-0 max-w-full shrink-0 border-b px-3 sm:px-6 py-2 z-20 transition-colors duration-300',
+            effectiveIsDay
+              ? 'bg-[#F8FAFC] border-slate-200'
+              : 'bg-[#0B1322] border-white/15',
+          ].join(' ')}
+        >
+          <div className="w-full min-w-0 max-w-7xl mx-auto flex items-center justify-between gap-4">
+            <div className="flex-1 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5 min-w-0 max-w-full">
+              <button
+                type="button"
+                onClick={() => setOnlyOpenNow((prev) => !prev)}
+                aria-pressed={onlyOpenNow}
                 className={[
-                  'w-2 h-2 rounded-full shrink-0',
+                  'min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 border',
                   onlyOpenNow
-                    ? 'bg-white shadow-[0_0_6px_#ffffff]'
+                    ? effectiveIsDay
+                      ? 'bg-[#059669] border-emerald-600 text-white shadow-sm'
+                      : 'bg-[#10B981] border-emerald-300 text-slate-950 shadow-[0_0_14px_rgba(16,185,129,0.45)]'
                     : effectiveIsDay
-                      ? 'bg-[#059669]'
-                      : 'bg-[#10B981] shadow-[0_0_8px_#10B981]',
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300 hover:bg-emerald-900/70',
                 ].join(' ')}
-              />
-              <span>Aberto agora</span>
-            </button>
-
-            {CATEGORIES.map((category) => {
-              const isActive = selectedCategory === category;
-              return (
-                <button
-                  key={category}
-                  type="button"
-                  onClick={() => handleSelectCategory(category)}
-                  aria-pressed={isActive}
+              >
+                <span
+                  aria-hidden="true"
                   className={[
-                    'min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                    isActive
-                      ? effectiveIsDay
-                        ? 'bg-[#0284C7] text-white shadow-sm'
-                        : 'bg-[#1D4ED8] text-white shadow-sm shadow-blue-950/50'
+                    'w-2 h-2 rounded-full shrink-0',
+                    onlyOpenNow
+                      ? 'bg-white shadow-[0_0_6px_#ffffff]'
                       : effectiveIsDay
-                        ? 'bg-white text-[#0F172A] border border-slate-200 hover:bg-slate-100'
-                        : 'bg-slate-800/80 text-slate-100 border border-white/15 hover:bg-slate-700 hover:text-white',
+                        ? 'bg-[#059669]'
+                        : 'bg-[#10B981] shadow-[0_0_8px_#10B981]',
                   ].join(' ')}
-                >
-                  {category}
-                </button>
-              );
-            })}
-          </div>
+                />
+                <span>Aberto agora</span>
+              </button>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={[
-                'hidden md:inline-block text-xs font-medium whitespace-nowrap shrink-0 tabular-nums',
-                effectiveIsDay ? 'text-slate-600' : 'text-slate-400',
-              ].join(' ')}
-            >
-              {filteredStores.length}{' '}
-              {filteredStores.length === 1 ? 'loja' : 'lojas'}
-            </span>
-            <PWAInstallButton compact isDay={effectiveIsDay} />
+              {CATEGORIES.map((category) => {
+                const isActive = selectedCategory === category;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => handleSelectCategory(category)}
+                    aria-pressed={isActive}
+                    className={[
+                      'min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                      isActive
+                        ? effectiveIsDay
+                          ? 'bg-[#0284C7] text-white shadow-sm'
+                          : 'bg-[#1D4ED8] text-white shadow-sm shadow-blue-950/50'
+                        : effectiveIsDay
+                          ? 'bg-white text-[#0F172A] border border-slate-200 hover:bg-slate-100'
+                          : 'bg-slate-800/80 text-slate-100 border border-white/15 hover:bg-slate-700 hover:text-white',
+                    ].join(' ')}
+                  >
+                    {category}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className={[
+                  'hidden md:inline-block text-xs font-medium whitespace-nowrap shrink-0 tabular-nums',
+                  effectiveIsDay ? 'text-slate-600' : 'text-slate-400',
+                ].join(' ')}
+              >
+                {filteredStores.length}{' '}
+                {filteredStores.length === 1 ? 'loja' : 'lojas'}
+              </span>
+              <PWAInstallButton compact isDay={effectiveIsDay} />
+            </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+      )}
 
       {/* Cards Superiores em Destaque (com botão rápido Instagram e selos configuráveis) */}
-      <AdBannersStrip
-        banners={cityBanners}
-        stores={cityStores}
-        selectedCategory={selectedCategory}
-        onlyOpenNow={onlyOpenNow}
-        isDay={effectiveIsDay}
-        onOpenStoreById={handleOpenStoreById}
-      />
+      {!isCityInImplantation && (
+        <AdBannersStrip
+          banners={cityBanners}
+          stores={cityStores}
+          selectedCategory={selectedCategory}
+          onlyOpenNow={onlyOpenNow}
+          isDay={effectiveIsDay}
+          onOpenStoreById={handleOpenStoreById}
+        />
+      )}
 
       {/* Mapa Vetorial 3D (Google Maps JavaScript API + Geocoding reverso para o bairro) */}
       <AstolfoMap
         city={activeCity}
         cities={cities}
-        stores={cityStores}
-        activeFilterIds={activeFilterIds}
+        stores={isCityInImplantation ? [] : cityStores}
+        activeFilterIds={isCityInImplantation ? null : activeFilterIds}
         storeAuthMap={storeAuthMap}
         selectedStoreId={selectedStoreId}
         userCoords={userCoords}
@@ -653,38 +849,53 @@ export default function App() {
           }
           setResolvedNeighborhood(nextNeighborhood);
         }}
-        dutyStoreId={activeCityDuty?.storeId ?? null}
+        dutyStoreId={isCityInImplantation ? null : (activeCityDuty?.storeId ?? null)}
         isDayOverride={isDayOverride}
         themeMode={themeMode}
         onCycleTheme={handleCycleTheme}
         onWeatherChange={handleWeatherChange}
+        implantationOverlay={
+          isCityInImplantation ? (
+            <CidadeEmImplantacaoCard
+              city={activeCity}
+              officialWhatsappNumber={appState.officialContact.whatsappNumber}
+              onSelectActiveCity={(slug) => {
+                urlLockedRef.current = true;
+                manualCityOverrideRef.current = true;
+                handleSelectCity(slug, true);
+              }}
+            />
+          ) : undefined
+        }
       />
 
       {/* Gaveta Inferior Recolhível + Botão "Anunciar ↗" */}
-      <StoreDrawer
-        stores={filteredStores}
-        storeAuthMap={storeAuthMap}
-        selectedStoreId={selectedStoreId}
-        expanded={drawerExpanded}
-        gpsActive={geoStatus === 'ready' && userCoords !== null}
-        userCoords={userCoords}
-        locationLabel={resolvedNeighborhood?.trim() || activeCity.nome}
-        dutyStoreId={activeCityDuty?.storeId ?? null}
-        onToggleExpanded={() => setDrawerExpanded((prev) => !prev)}
-        onOpenPlans={() => setPlansModalOpen(true)}
-        onFocusStore={(store) => {
-          setSelectedStoreId(store.id);
-          setDrawerExpanded(false);
-        }}
-        onEnterStore={handleEnterStore}
-      />
+      {!isCityInImplantation && (
+        <StoreDrawer
+          stores={filteredStores}
+          storeAuthMap={storeAuthMap}
+          selectedStoreId={selectedStoreId}
+          expanded={drawerExpanded}
+          gpsActive={geoStatus === 'ready' && userCoords !== null}
+          userCoords={userCoords}
+          locationLabel={resolvedNeighborhood?.trim() || activeCity.nome}
+          dutyStoreId={activeCityDuty?.storeId ?? null}
+          onToggleExpanded={() => setDrawerExpanded((prev) => !prev)}
+          onOpenPlans={() => setPlansModalOpen(true)}
+          onFocusStore={(store) => {
+            setSelectedStoreId(store.id);
+            setDrawerExpanded(false);
+          }}
+          onEnterStore={handleEnterStore}
+        />
+      )}
 
       {/* Barra Inferior Fixa de Utilidade Pública (Farmácias) + botão discreto de cadeado Admin */}
       <PharmacyTickerBar
-        title={utilityBarData.title}
-        stores={utilityBarData.stores}
+        title={isCityInImplantation ? 'EM BREVE' : utilityBarData.title}
+        stores={isCityInImplantation ? [] : utilityBarData.stores}
         isDay={effectiveIsDay}
-        dutyEntry={activeCityDuty}
+        dutyEntry={isCityInImplantation ? null : activeCityDuty}
         simulatedDutyDate={activeCity.slug === 'astolfo-dutra-mg' ? simulatedDutyDate : null}
         onChangeSimulatedDutyDate={
           activeCity.slug === 'astolfo-dutra-mg' ? setSimulatedDutyDate : undefined
@@ -708,9 +919,17 @@ export default function App() {
         onOpenAdmin={() => setAdminModalOpen(true)}
       />
 
+      {/* Rodapé Institucional discreto — LGPD e Termos de Uso */}
+      <LegalFooterBar
+        isDay={effectiveIsDay}
+        onOpenModal={(type) => setLegalModalType(type)}
+      />
+
       {plansModalOpen && (
         <SubscriberAreaModal
           city={activeCity}
+          officialWhatsappNumber={appState.officialContact.whatsappNumber}
+          onSubmitPendingStore={handleSubmitPendingStore}
           onClose={() => setPlansModalOpen(false)}
         />
       )}
@@ -772,7 +991,7 @@ export default function App() {
 
             <div className="mt-4 flex flex-col sm:flex-row gap-2">
               <a
-                href={`https://wa.me/5532999358006?text=${encodeURIComponent(
+                href={`https://wa.me/${appState.officialContact.whatsappNumber || '5532999358006'}?text=${encodeURIComponent(
                   `Olá! Quero ativar/contratar a página vitrine de ${lockedPreviewStore.name} em ${formatCityDisplay(activeCity)} no Achou Local.`
                 )}`}
                 target="_blank"
@@ -797,6 +1016,14 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {legalModalType && (
+        <LegalModal
+          type={legalModalType}
+          officialContact={appState.officialContact}
+          onClose={() => setLegalModalType(null)}
+        />
       )}
 
       <OfflineIndicator />

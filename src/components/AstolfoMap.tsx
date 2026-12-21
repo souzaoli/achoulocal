@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   APIProvider,
   APILoadingStatus,
@@ -92,6 +92,7 @@ interface AstolfoMapProps {
   themeMode?: ThemeMode;
   onCycleTheme?: () => void;
   onWeatherChange?: (snapshot: CityWeatherSnapshot) => void;
+  implantationOverlay?: ReactNode;
 }
 
 const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
@@ -480,9 +481,9 @@ function StoreLetreiroMarker({
             className="relative flex items-center gap-1.5 px-2 py-1 rounded-[10px] backdrop-blur-sm overflow-hidden transition-transform duration-150"
           >
             {isBrandTier ? (
-              store.logoUrl ? (
+              store.logoUrl?.trim() ? (
                 <img
-                  src={store.logoUrl}
+                  src={store.logoUrl.trim()}
                   alt=""
                   referrerPolicy="no-referrer"
                   className="w-5 h-5 rounded-md object-cover shrink-0 border border-white/25 bg-slate-900"
@@ -1133,6 +1134,7 @@ export function AstolfoMap({
   themeMode = 'auto',
   onCycleTheme,
   onWeatherChange,
+  implantationOverlay,
 }: AstolfoMapProps) {
   const initialCenter = resolveCityCenter(city);
   const cameraRef = useRef<CameraStateSnapshot>({
@@ -1459,6 +1461,8 @@ export function AstolfoMap({
             </div>
           </div>
         )}
+
+        {implantationOverlay}
 
         {/* Aviso discreto de geolocalização */}
         {geoNotice && (

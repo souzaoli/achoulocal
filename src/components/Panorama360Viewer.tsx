@@ -102,6 +102,21 @@ export function Panorama360Viewer({
   // Map 0..360 heading cleanly across a 2-tile seamless mirrored loop (-50% to 0%)
   const translatePct = -((heading / 360) * 50);
 
+  const safeImageUrl = imageUrl?.trim() ?? '';
+
+  if (!safeImageUrl) {
+    return (
+      <div className="rounded-2xl overflow-hidden bg-slate-950 text-white border border-stone-200 shadow-sm h-[220px] flex flex-col items-center justify-center gap-2 px-4 text-center">
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          Visão panorâmica 360° indisponível
+        </span>
+        <p className="text-xs text-slate-500">
+          {storeName} ainda não possui imagem panorâmica cadastrada.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-2xl overflow-hidden bg-slate-950 text-white border border-stone-200 shadow-sm">
       {/* Interactive Panoramic Stage */}
@@ -127,14 +142,14 @@ export function Panorama360Viewer({
           }}
         >
           <img
-            src={imageUrl}
+            src={safeImageUrl}
             alt={`Panorâmica 360° de ${storeName}`}
             referrerPolicy="no-referrer"
             draggable={false}
             className="w-1/4 h-full object-cover shrink-0"
           />
           <img
-            src={imageUrl}
+            src={safeImageUrl}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
@@ -142,7 +157,7 @@ export function Panorama360Viewer({
             className="w-1/4 h-full object-cover shrink-0 -scale-x-100"
           />
           <img
-            src={imageUrl}
+            src={safeImageUrl}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
@@ -150,7 +165,7 @@ export function Panorama360Viewer({
             className="w-1/4 h-full object-cover shrink-0"
           />
           <img
-            src={imageUrl}
+            src={safeImageUrl}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"

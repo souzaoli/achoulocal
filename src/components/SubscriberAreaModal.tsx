@@ -24,15 +24,35 @@ import {
   X,
 } from 'lucide-react';
 import { formatCityDisplay, type CityConfig } from '../data/cities';
-import type { CampaignTag, DeliveryMode, PlanTier, StoreCategory } from '../data/stores';
+import {
+  normalizeInstagramUrl,
+  type CampaignTag,
+  type DeliveryMode,
+  type PlanTier,
+  type StoreCategory,
+} from '../data/stores';
+import {
+  normalizeWhatsappDigits,
+  slugifyText,
+  type ManagedStoreItem,
+} from '../services/achouLocalStore';
+import {
+  IMAGE_ACCEPT_ATTR,
+  MEDIA_GUIDANCE_NOTICE,
+  validateAndCompressImage,
+} from '../utils/mediaUpload';
 
 interface SubscriberAreaModalProps {
   city: CityConfig;
+  officialWhatsappNumber?: string;
+  onSubmitPendingStore?: (store: ManagedStoreItem) => void;
   onClose: () => void;
 }
 
-const COMMERCIAL_WHATSAPP = '5532999358006';
+const DEFAULT_COMMERCIAL_WHATSAPP = '5532999358006';
 const DRAFT_STORAGE_KEY = 'rua_viva_subscriber_draft_v1';
+const CONDUCT_NOTICE_TEXT =
+  'Todo conteúdo enviado passa por análise da administração do Achou Local. Conteúdos impróprios, ofensivos ou fora das diretrizes comerciais serão recusados ou removidos sem aviso prévio.';
 
 const SUBSCRIBER_CATEGORIES: StoreCategory[] = [
   'Farmácia',
@@ -159,8 +179,16 @@ function saveDraft(draft: SubscriberDraft): void {
   }
 }
 
-export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps) {
+export function SubscriberAreaModal({
+  city,
+  officialWhatsappNumber,
+  onSubmitPendingStore,
+  onClose,
+}: SubscriberAreaModalProps) {
   const initialDraft = useMemo(() => loadDraft(), []);
+  const commercialWaDigits =
+    (officialWhatsappNumber || DEFAULT_COMMERCIAL_WHATSAPP).replace(/\D/g, '') ||
+    DEFAULT_COMMERCIAL_WHATSAPP;
 
   // Passo 1: Acesso (preparado para Supabase Auth)
   const [authTab, setAuthTab] = useState<'signup' | 'login' | 'reset'>('signup');
@@ -197,7 +225,9 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
+  const [submittedWaUrl, setSubmittedWaUrl] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -249,62 +279,94 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
     );
   }
 
-  function handleLogoUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handleLogoUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLogoDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 512,
+      maxHeight: 512,
+      quality: 0.82,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setUploadError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setLogoDataUrl(res.dataUrl);
   }
 
-  function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setBannerDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 720,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setUploadError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setBannerDataUrl(res.dataUrl);
   }
 
-  function handleBannerSlideUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handleBannerSlideUpload(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
     if (files.length === 0) return;
+    setUploadError(null);
     const remaining = Math.max(0, 4 - bannerSlides.length);
-    files.slice(0, remaining).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setBannerSlides((prev) => (prev.length < 4 ? [...prev, reader.result as string] : prev));
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
+    const errors: string[] = [];
+    const added: string[] = [];
+    for (const file of files.slice(0, remaining)) {
+      const res = await validateAndCompressImage(file, {
+        maxWidth: 1280,
+        maxHeight: 720,
+        quality: 0.8,
+      });
+      if (!res.ok || !res.dataUrl) {
+        errors.push(res.error ?? `Falha ao validar "${file.name}".`);
+      } else {
+        added.push(res.dataUrl);
+      }
+    }
+    if (added.length > 0) {
+      setBannerSlides((prev) => [...prev, ...added].slice(0, 4));
+    }
+    if (errors.length > 0) {
+      setUploadError(errors[0]);
+    }
   }
 
-  function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+  async function handlePhotoUpload(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
-    const remaining = Math.max(0, maxPhotos - photos.length);
-    files.slice(0, remaining).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setPhotos((prev) => (prev.length < maxPhotos ? [...prev, reader.result as string] : prev));
-        }
-      };
-      reader.readAsDataURL(file);
-    });
     e.target.value = '';
+    if (files.length === 0) return;
+    setUploadError(null);
+    const remaining = Math.max(0, maxPhotos - photos.length);
+    const errors: string[] = [];
+    const added: string[] = [];
+    for (const file of files.slice(0, remaining)) {
+      const res = await validateAndCompressImage(file, {
+        maxWidth: 1280,
+        maxHeight: 1280,
+        quality: 0.8,
+      });
+      if (!res.ok || !res.dataUrl) {
+        errors.push(res.error ?? `Falha ao validar "${file.name}".`);
+      } else {
+        added.push(res.dataUrl);
+      }
+    }
+    if (added.length > 0) {
+      setPhotos((prev) => [...prev, ...added].slice(0, maxPhotos));
+    }
+    if (errors.length > 0) {
+      setUploadError(errors[0]);
+    }
   }
 
   function handleFinalize() {
@@ -367,12 +429,87 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
       .filter(Boolean)
       .join('\n');
 
-    setSubmitNotice(
-      `Cadastro de "${storeName.trim()}" salvo como pendente/teste neste navegador! Abrindo o WhatsApp comercial para finalizar a ativação.`
-    );
+    const cleanStoreName = storeName.trim();
+    const waDigits = normalizeWhatsappDigits(whatsapp);
+    const normalizedIg = normalizeInstagramUrl(instagram);
+    const submissionId = `${slugifyText(cleanStoreName) || 'loja'}-${Date.now().toString(36)}`;
+    const fallbackPhoto =
+      bannerDataUrl ||
+      photos[0] ||
+      logoDataUrl ||
+      '/src/assets/images/banner_noite_centro_1797470993628.jpg';
 
-    const waUrl = `https://wa.me/${COMMERCIAL_WHATSAPP}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    const pendingStore: ManagedStoreItem = {
+      id: submissionId,
+      slug: submissionId,
+      city_slug: city.slug,
+      name: cleanStoreName,
+      category,
+      plan,
+      planTier: plan,
+      deliveryMode,
+      status: 'pendente',
+      vitrineAutorizada: false,
+      submittedAt: new Date().toISOString(),
+      brandColor,
+      campaignTag: isBrandTier && campaignTag ? campaignTag : null,
+      lat: city.latitude,
+      lng: city.longitude,
+      logoUrl: logoDataUrl || undefined,
+      facadePhoto: fallbackPhoto,
+      facadeCaption: `${cleanStoreName} — ${cityName}`,
+      interiorPhoto: bannerDataUrl || fallbackPhoto,
+      bannerSlides:
+        isBrandTier && bannerSlides.length > 0 ? bannerSlides.slice(0, 4) : undefined,
+      deal: {
+        badge: 'Aguardando aprovação',
+        title: `Novidades e atendimento em ${cleanStoreName}`,
+        description: `Cadastro enviado para análise da administração em ${cityName}.`,
+        price: 'Consulte',
+        unit: cityName,
+      },
+      promotions: [],
+      showcaseItems: [],
+      events: [],
+      gallery: photos.slice(0, maxPhotos).map((url, idx) => ({
+        id: `${submissionId}-g-${idx}`,
+        url,
+        label: `Foto ${idx + 1}`,
+        caption: `${cleanStoreName} — foto ${idx + 1}`,
+      })),
+      panorama: {
+        imageUrl: fallbackPhoto,
+        caption: `Ambiente de ${cleanStoreName}`,
+        initialHeading: 160,
+        hotspots: [],
+      },
+      address:
+        deliveryMode === 'delivery_only'
+          ? `Só Delivery — ${cityName}`
+          : address.trim() || `Centro, ${cityName}`,
+      reference: deliveryMode === 'delivery_only' ? 'Atendimento por delivery' : cityName,
+      hoursText: hours.trim() || 'Seg a Sáb · 08:00 às 19:00',
+      schedule: {
+        openMinutes: 8 * 60,
+        closeMinutes: 19 * 60,
+        daysOpen: [1, 2, 3, 4, 5, 6],
+      },
+      serviceInfo: `Atendimento em ${cityName}.`,
+      whatsapp: waDigits || null,
+      whatsappNumber: waDigits,
+      whatsappDisplay: whatsapp.trim(),
+      instagram: normalizedIg,
+      instagramUrl: normalizedIg ?? undefined,
+      sellerName: `Equipe ${cleanStoreName}`,
+    };
+
+    onSubmitPendingStore?.(pendingStore);
+
+    const waUrl = `https://wa.me/${commercialWaDigits}?text=${encodeURIComponent(message)}`;
+    setSubmittedWaUrl(waUrl);
+    setSubmitNotice(
+      `Solicitação de "${cleanStoreName}" enviada como Pendente de Aprovação! Ela não aparecerá no mapa público até ser analisada e liberada pelo administrador.`
+    );
   }
 
   const previewName = storeName.trim() || 'Sua Loja Aqui';
@@ -696,6 +833,26 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                 <h3 className="text-lg font-bold text-white">
                   Monte sua Vitrine com Prévia ao Vivo
                 </h3>
+                <div className="mt-3 rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed">
+                  <strong className="text-amber-300">Orientação de envio:</strong>{' '}
+                  {MEDIA_GUIDANCE_NOTICE}
+                </div>
+                {uploadError && (
+                  <div
+                    role="alert"
+                    className="mt-2.5 rounded-xl bg-rose-500/15 border border-rose-400/45 px-3.5 py-2.5 text-xs font-semibold text-rose-200 flex items-start justify-between gap-2"
+                  >
+                    <span>{uploadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setUploadError(null)}
+                      aria-label="Fechar alerta"
+                      className="text-rose-200 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -827,8 +984,8 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
 
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-white/15 overflow-hidden flex items-center justify-center shrink-0">
-                        {logoDataUrl ? (
-                          <img src={logoDataUrl} alt="Prévia do logo" className="w-full h-full object-cover" />
+                        {logoDataUrl?.trim() ? (
+                          <img src={logoDataUrl.trim()} alt="Prévia do logo" className="w-full h-full object-cover" />
                         ) : (
                           <ImagePlus className="w-5 h-5 text-slate-500" />
                         )}
@@ -839,7 +996,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                           <span>{logoDataUrl ? 'Trocar Logo' : 'Enviar Logo'}</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_ACCEPT_ATTR}
                             onChange={handleLogoUpload}
                             className="sr-only"
                           />
@@ -872,9 +1029,9 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                     </div>
 
                     <div className="relative w-full aspect-[16/5] rounded-xl bg-slate-900 border border-white/15 overflow-hidden flex items-center justify-center">
-                      {bannerDataUrl ? (
+                      {bannerDataUrl?.trim() ? (
                         <img
-                          src={bannerDataUrl}
+                          src={bannerDataUrl.trim()}
                           alt="Prévia do banner da loja"
                           className="w-full h-full object-cover"
                         />
@@ -892,7 +1049,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                         <span>{bannerDataUrl ? 'Trocar Banner da Loja' : 'Enviar Banner da Loja'}</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept={IMAGE_ACCEPT_ATTR}
                           onChange={handleBannerUpload}
                           className="sr-only"
                         />
@@ -918,12 +1075,12 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                           <span className="text-slate-400">Opcional</span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {bannerSlides.map((url, idx) => (
+                          {bannerSlides.filter((u) => Boolean(u?.trim())).map((url, idx) => (
                             <div
                               key={`${idx}-${url.slice(0, 16)}`}
                               className="relative aspect-[16/9] rounded-lg overflow-hidden bg-slate-900 border border-cyan-400/30"
                             >
-                              <img src={url} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
+                              <img src={url.trim()} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
                               <button
                                 type="button"
                                 onClick={() => setBannerSlides((prev) => prev.filter((_, i) => i !== idx))}
@@ -940,7 +1097,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                               <span>+ Slide</span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept={IMAGE_ACCEPT_ATTR}
                                 multiple
                                 onChange={handleBannerSlideUpload}
                                 className="sr-only"
@@ -1033,7 +1190,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                           <span>Adicionar fotos</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_ACCEPT_ATTR}
                             multiple
                             onChange={handlePhotoUpload}
                             className="sr-only"
@@ -1043,12 +1200,12 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                     </div>
 
                     <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
-                      {photos.map((url, idx) => (
+                      {photos.filter((u) => Boolean(u?.trim())).map((url, idx) => (
                         <div
                           key={`${idx}-${url.slice(0, 16)}`}
                           className="relative aspect-square rounded-lg overflow-hidden bg-slate-900 border border-white/15 group"
                         >
-                          <img src={url} alt={`Foto ${idx + 1}`} className="w-full h-full object-cover" />
+                          <img src={url.trim()} alt={`Foto ${idx + 1}`} className="w-full h-full object-cover" />
                           <button
                             type="button"
                             onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
@@ -1068,7 +1225,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                           <ImagePlus className="w-4 h-4" />
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_ACCEPT_ATTR}
                             onChange={handlePhotoUpload}
                             className="sr-only"
                           />
@@ -1139,9 +1296,9 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                           }
                           className="flex items-center gap-2 px-3 py-1.5 rounded-[10px]"
                         >
-                          {logoDataUrl ? (
+                          {logoDataUrl?.trim() ? (
                             <img
-                              src={logoDataUrl}
+                              src={logoDataUrl.trim()}
                               alt="Logo prévia"
                               className="w-6 h-6 rounded-md object-cover border border-white/25 shrink-0"
                             />
@@ -1215,6 +1372,11 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                 </span>
               </label>
 
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed">
+                <strong className="text-amber-300">Aviso de Conduta:</strong>{' '}
+                {CONDUCT_NOTICE_TEXT}
+              </div>
+
               {validationError && (
                 <p className="text-xs text-rose-300 bg-rose-950/50 border border-rose-500/35 rounded-xl px-3 py-2">
                   {validationError}
@@ -1222,9 +1384,20 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
               )}
 
               {submitNotice && (
-                <p className="text-xs text-emerald-300 bg-emerald-950/50 border border-emerald-500/35 rounded-xl px-3 py-2">
-                  {submitNotice}
-                </p>
+                <div className="space-y-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/40 px-3.5 py-3 text-xs text-emerald-200">
+                  <p>{submitNotice}</p>
+                  {submittedWaUrl && (
+                    <a
+                      href={submittedWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[38px] px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <MessageCircle className="w-4 h-4 shrink-0" />
+                      <span>Abrir WhatsApp comercial para confirmar</span>
+                    </a>
+                  )}
+                </div>
               )}
 
               <button
@@ -1233,7 +1406,7 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
                 className="w-full sm:w-auto min-h-[46px] px-6 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition-colors cursor-pointer"
               >
                 <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>Finalizar e Ativar Plano</span>
+                <span>Enviar para Aprovação</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </section>
@@ -1279,6 +1452,9 @@ export function SubscriberAreaModal({ city, onClose }: SubscriberAreaModalProps)
               </p>
               <p>
                 4. <strong>Privacidade (Só Delivery):</strong> Lojas sem ponto físico aberto ao público podem optar pelo modo Só Delivery para não exibir endereço residencial no mapa.
+              </p>
+              <p>
+                5. <strong>Análise e Moderação:</strong> {CONDUCT_NOTICE_TEXT}
               </p>
             </div>
             <button

@@ -88,13 +88,50 @@ export interface CityRecord extends CityConfig {
   customSkylineSvg: string | null;
 }
 
-export type StoreApprovalStatus = 'pendente' | 'ativo' | 'teste' | 'pausado';
+export type StoreApprovalStatus = 'pendente' | 'ativo' | 'pausado';
+
+export interface OfficialContactConfig {
+  email: string;
+  whatsappNumber: string; // digits only with DDI, e.g. 5532999358006
+  whatsappDisplay: string; // human display, e.g. (32) 99935-8006
+}
+
+export const DEFAULT_OFFICIAL_CONTACT: OfficialContactConfig = {
+  email: 'contato@achoulocal.com.br',
+  whatsappNumber: '5532999358006',
+  whatsappDisplay: '(32) 99935-8006',
+};
+
+export function normalizeWhatsappDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('55') && digits.length >= 12) return digits;
+  if (digits.length === 10 || digits.length === 11) return `55${digits}`;
+  return digits;
+}
+
+export function formatWhatsappDisplay(raw: string): string {
+  const digits = normalizeWhatsappDigits(raw);
+  const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+  }
+  if (local.length === 10) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+  }
+  return raw.trim();
+}
 
 export interface ManagedStoreItem extends StoreItem {
   slug: string;
   status: StoreApprovalStatus;
   searchAliases?: string;
   legacyEdirectoryUrl?: string;
+  submittedAt?: string;
+}
+
+export function isStorePubliclyActive(store: ManagedStoreItem): boolean {
+  return store.status === 'ativo';
 }
 
 export type HighlightBadge =
@@ -104,9 +141,12 @@ export type HighlightBadge =
   | 'PLANTÃO'
   | CampaignType;
 
+export type BannerApprovalStatus = 'pendente' | 'ativo' | 'pausado';
+
 export interface ManagedBanner extends Omit<AdBanner, 'campaignType'> {
   campaignType?: HighlightBadge;
   order: number;
+  status: BannerApprovalStatus;
 }
 
 export interface UtilityBarConfig {
@@ -119,6 +159,7 @@ export interface AchouLocalState {
   stores: ManagedStoreItem[];
   banners: ManagedBanner[];
   utilityBars: Record<string, UtilityBarConfig>;
+  officialContact: OfficialContactConfig;
 }
 
 const STATE_STORAGE_KEY = 'achou_local_data_v1';
@@ -213,6 +254,7 @@ export function buildDefaultState(): AchouLocalState {
   const banners: ManagedBanner[] = SPONSORED_BANNERS.map((banner, index) => ({
     ...banner,
     order: index,
+    status: 'ativo',
   }));
 
   const utilityBars: Record<string, UtilityBarConfig> = {};
@@ -231,7 +273,13 @@ export function buildDefaultState(): AchouLocalState {
     };
   }
 
-  return { cities, stores, banners, utilityBars };
+  return {
+    cities,
+    stores,
+    banners,
+    utilityBars,
+    officialContact: { ...DEFAULT_OFFICIAL_CONTACT },
+  };
 }
 
 export function loadAchouLocalState(): AchouLocalState {
@@ -337,7 +385,6 @@ export function loadAchouLocalState(): AchouLocalState {
           status:
             merged.status === 'pendente' ||
             merged.status === 'ativo' ||
-            merged.status === 'teste' ||
             merged.status === 'pausado'
               ? merged.status
               : 'ativo',
@@ -375,7 +422,16 @@ export function loadAchouLocalState(): AchouLocalState {
 
     const banners: ManagedBanner[] =
       Array.isArray(parsed.banners) && parsed.banners.length > 0
-        ? [...parsed.banners].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        ? [...parsed.banners]
+            .map((b, idx): ManagedBanner => ({
+              ...b,
+              order: Number.isFinite(b.order) ? b.order : idx,
+              status:
+                b.status === 'pendente' || b.status === 'pausado' || b.status === 'ativo'
+                  ? b.status
+                  : 'ativo',
+            }))
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
         : defaults.banners;
 
     const utilityBars: Record<string, UtilityBarConfig> = {
@@ -414,7 +470,32 @@ export function loadAchouLocalState(): AchouLocalState {
       };
     }
 
-    return { cities, stores, banners, utilityBars };
+    const rawContact = parsed.officialContact;
+    const officialContact: OfficialContactConfig =
+      rawContact && typeof rawContact === 'object'
+        ? {
+            email:
+              typeof rawContact.email === 'string' && rawContact.email.trim()
+                ? rawContact.email.trim()
+                : DEFAULT_OFFICIAL_CONTACT.email,
+            whatsappNumber:
+              typeof rawContact.whatsappNumber === 'string' &&
+              rawContact.whatsappNumber.replace(/\D/g, '')
+                ? normalizeWhatsappDigits(rawContact.whatsappNumber)
+                : DEFAULT_OFFICIAL_CONTACT.whatsappNumber,
+            whatsappDisplay:
+              typeof rawContact.whatsappDisplay === 'string' &&
+              rawContact.whatsappDisplay.trim()
+                ? rawContact.whatsappDisplay.trim()
+                : formatWhatsappDisplay(
+                    typeof rawContact.whatsappNumber === 'string'
+                      ? rawContact.whatsappNumber
+                      : DEFAULT_OFFICIAL_CONTACT.whatsappNumber
+                  ),
+          }
+        : { ...DEFAULT_OFFICIAL_CONTACT };
+
+    return { cities, stores, banners, utilityBars, officialContact };
   } catch {
     return defaults;
   }

@@ -1,5 +1,6 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -11,12 +12,15 @@ import {
   Instagram,
   Lock,
   LogOut,
+  Mail,
   MapPin,
   Megaphone,
+  MessageCircle,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
   Store,
   Trash2,
@@ -26,12 +30,14 @@ import type { PlanTier, StoreCategory } from '../data/stores';
 import {
   GALLERY_3D_SCENES,
   authenticateAdmin,
+  formatWhatsappDisplay,
   getAdminDisplayUser,
   getGallery3dSceneUrl,
   isAdminAuthenticated,
+  normalizeWhatsappDigits,
   signOutAdmin,
-  slugifyText,
   type AchouLocalState,
+  type BannerApprovalStatus,
   type CityRecord,
   type CityStatus,
   type HighlightBadge,
@@ -40,8 +46,18 @@ import {
   type SkylinePreset,
   type StoreApprovalStatus,
 } from '../services/achouLocalStore';
+import {
+  IMAGE_ACCEPT_ATTR,
+  MEDIA_GUIDANCE_NOTICE,
+  validateAndCompressImage,
+  validateBannerWhatsAppOrInternalLink,
+} from '../utils/mediaUpload';
 import { buildStoreMapRedirectUrl, generateStoreSeo } from '../utils/seo';
 import { CitySkylineSvg } from './AchouLocalHeader';
+import {
+  IbgeCityImplantForm,
+  type ValidatedIbgeCityPayload,
+} from './IbgeCityImplantForm';
 import { StoreEditorModal } from './StoreEditorModal';
 
 interface AdminPanelModalProps {
@@ -53,14 +69,36 @@ interface AdminPanelModalProps {
   onClose: () => void;
 }
 
-type AdminTab = 'cidades' | 'lojas' | 'destaques' | 'seo';
+type AdminTab = 'cidades' | 'lojas' | 'destaques' | 'seo' | 'contato';
+type StatusFilterValue = 'todos' | StoreApprovalStatus;
 
-const STATUS_TABS: { id: StoreApprovalStatus; label: string }[] = [
-  { id: 'pendente', label: 'Pendentes de Aprovação' },
+const STATUS_TABS: { id: StatusFilterValue; label: string }[] = [
+  { id: 'todos', label: 'Todos' },
   { id: 'ativo', label: 'Ativos' },
-  { id: 'teste', label: 'Em Teste' },
-  { id: 'pausado', label: 'Pausados' },
+  { id: 'pendente', label: 'Pendentes de Aprovação' },
+  { id: 'pausado', label: 'Pausados / Bloqueados' },
 ];
+
+const STATUS_META: Record<
+  StoreApprovalStatus,
+  { label: string; badgeClass: string; selectClass: string }
+> = {
+  ativo: {
+    label: 'Ativo',
+    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+    selectClass: 'bg-emerald-950/60 border-emerald-400/45 text-emerald-200',
+  },
+  pendente: {
+    label: 'Pendente de Aprovação',
+    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+    selectClass: 'bg-amber-950/60 border-amber-400/45 text-amber-200',
+  },
+  pausado: {
+    label: 'Pausado / Bloqueado',
+    badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-400/40',
+    selectClass: 'bg-rose-950/60 border-rose-400/45 text-rose-200',
+  },
+};
 
 const BADGE_OPTIONS: HighlightBadge[] = [
   'ANÚNCIO MASTER',
@@ -96,26 +134,39 @@ export function AdminPanelModal({
   // Estado Etapa 1 — Cidades
   const [editingCitySlug, setEditingCitySlug] = useState<string>(activeCitySlug);
   const [newCityOpen, setNewCityOpen] = useState(false);
-  const [newCityName, setNewCityName] = useState('');
-  const [newCityUf, setNewCityUf] = useState('MG');
-  const [newCityLat, setNewCityLat] = useState('-21.3106');
-  const [newCityLng, setNewCityLng] = useState('-42.8639');
 
   // Estado Etapa 2 — Estabelecimentos
-  const [statusFilter, setStatusFilter] = useState<StoreApprovalStatus>('ativo');
+  const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('todos');
   const [categoryFilter, setCategoryFilter] = useState<string>('Todas');
   const [planFilter, setPlanFilter] = useState<string>('Todos');
   const [storeSearch, setStoreSearch] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingStore, setEditingStore] = useState<ManagedStoreItem | null>(null);
+  const [pendingDeleteStore, setPendingDeleteStore] = useState<ManagedStoreItem | null>(null);
+  const [contactSavedNotice, setContactSavedNotice] = useState(false);
 
   // Estado Etapa 3 — Destaques & Barra Inferior
+  const [bannerStatusFilter, setBannerStatusFilter] = useState<'todos' | BannerApprovalStatus>('todos');
   const [addingBanner, setAddingBanner] = useState(false);
   const [newBannerTitle, setNewBannerTitle] = useState('');
   const [newBannerSubtitle, setNewBannerSubtitle] = useState('');
   const [newBannerStoreId, setNewBannerStoreId] = useState('');
   const [newBannerBadge, setNewBannerBadge] = useState<HighlightBadge>('OFERTA DO DIA');
   const [newBannerImage, setNewBannerImage] = useState('');
+  const [newBannerLink, setNewBannerLink] = useState('');
+  const [newBannerError, setNewBannerError] = useState<string | null>(null);
+  const [bannerUploadError, setBannerUploadError] = useState<string | null>(null);
+  const [cityUploadError, setCityUploadError] = useState<string | null>(null);
+  const [editingBanner, setEditingBanner] = useState<ManagedBanner | null>(null);
+  const [editBannerTitle, setEditBannerTitle] = useState('');
+  const [editBannerSubtitle, setEditBannerSubtitle] = useState('');
+  const [editBannerStoreId, setEditBannerStoreId] = useState('');
+  const [editBannerBadge, setEditBannerBadge] = useState<HighlightBadge>('OFERTA DO DIA');
+  const [editBannerImage, setEditBannerImage] = useState('');
+  const [editBannerLink, setEditBannerLink] = useState('');
+  const [editBannerStatus, setEditBannerStatus] = useState<BannerApprovalStatus>('pendente');
+  const [editBannerError, setEditBannerError] = useState<string | null>(null);
+  const [pendingDeleteBanner, setPendingDeleteBanner] = useState<ManagedBanner | null>(null);
 
   // Estado Etapa 4 — SEO & Migração
   const [selectedSeoStoreId, setSelectedSeoStoreId] = useState<string>(
@@ -134,7 +185,7 @@ export function AdminPanelModal({
 
   const tabStores = useMemo(() => {
     return cityFilteredStores.filter((s) => {
-      if (s.status !== statusFilter) return false;
+      if (statusFilter !== 'todos' && s.status !== statusFilter) return false;
       if (categoryFilter !== 'Todas' && s.category !== categoryFilter) return false;
       if (planFilter !== 'Todos' && (s.plan ?? s.planTier ?? 'basico') !== planFilter) {
         return false;
@@ -196,45 +247,50 @@ export function AdminPanelModal({
     }));
   }
 
-  function handleCityBannerUpload(slug: string, e: ChangeEvent<HTMLInputElement>) {
+  async function handleCityBannerUpload(slug: string, e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateState((prev) => ({
-          ...prev,
-          cities: prev.cities.map((c) =>
-            c.slug === slug
-              ? { ...c, banner_cidade_url: reader.result as string, headerMode: 'foto' }
-              : c
-          ),
-        }));
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setCityUploadError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 540,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setCityUploadError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    onUpdateState((prev) => ({
+      ...prev,
+      cities: prev.cities.map((c) =>
+        c.slug === slug
+          ? { ...c, banner_cidade_url: res.dataUrl!, headerMode: 'foto' }
+          : c
+      ),
+    }));
   }
 
-  function handleCreateCity(e: FormEvent) {
-    e.preventDefault();
-    const nm = newCityName.trim();
-    const uf = newCityUf.trim().toUpperCase().slice(0, 2) || 'MG';
-    if (!nm) return;
-    const slug = slugifyText(`${nm}-${uf}`);
-    if (!slug || state.cities.some((c) => c.slug === slug)) return;
+  function handleCreateCityFromIbge(payload: ValidatedIbgeCityPayload) {
+    const alreadyExists = state.cities.some(
+      (c) =>
+        c.slug === payload.slug ||
+        (c.codigoIbge !== undefined && c.codigoIbge === payload.codigoIbge)
+    );
+    if (alreadyExists) return;
 
     const newCity: CityRecord = {
-      slug,
-      nome: nm,
-      uf,
-      latitude: Number(newCityLat) || -21.31,
-      longitude: Number(newCityLng) || -42.86,
+      slug: payload.slug,
+      nome: payload.nome,
+      uf: payload.uf,
+      codigoIbge: payload.codigoIbge,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
       zoom: 15,
       gpsRadiusKm: 15,
       status: 'em_implantacao',
-      headerMode: 'neon',
-      gallery3dPreset: 'cidade-pino-neon',
+      headerMode: 'galeria3d',
+      gallery3dPreset: 'maquete-achou-local',
       banner_cidade_url: null,
       skylinePreset: 'default',
       customSkylineSvg: null,
@@ -245,12 +301,11 @@ export function AdminPanelModal({
       cities: [...prev.cities, newCity],
       utilityBars: {
         ...prev.utilityBars,
-        [slug]: { title: 'FARMÁCIAS', storeIds: [] },
+        [payload.slug]: { title: 'FARMÁCIAS', storeIds: [] },
       },
     }));
-    setEditingCitySlug(slug);
-    setCityFilter(slug);
-    setNewCityName('');
+    setEditingCitySlug(payload.slug);
+    setCityFilter(payload.slug);
     setNewCityOpen(false);
   }
 
@@ -277,18 +332,24 @@ export function AdminPanelModal({
           ? {
               ...s,
               status: nextStatus,
-              vitrineAutorizada: nextStatus === 'ativo' || nextStatus === 'teste',
+              vitrineAutorizada: nextStatus === 'ativo',
             }
           : s
       ),
     }));
   }
 
-  function handleDeleteStore(storeId: string) {
+  function handleConfirmDeleteStore() {
+    if (!pendingDeleteStore) return;
+    const deleteId = pendingDeleteStore.id;
     onUpdateState((prev) => ({
       ...prev,
-      stores: prev.stores.filter((s) => s.id !== storeId),
+      stores: prev.stores.filter((s) => s.id !== deleteId),
+      banners: prev.banners.filter(
+        (b) => b.storeId !== deleteId && b.storeSlug !== deleteId
+      ),
     }));
+    setPendingDeleteStore(null);
   }
 
   function moveBannerOrder(bannerId: string, delta: -1 | 1) {
@@ -307,26 +368,78 @@ export function AdminPanelModal({
     }));
   }
 
+  async function handleNewBannerFileUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setNewBannerError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 640,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setNewBannerError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setNewBannerImage(res.dataUrl);
+  }
+
   function handleAddBanner(e: FormEvent) {
     e.preventDefault();
-    const linked =
-      storesInTargetCity.find((s) => s.id === newBannerStoreId) ?? storesInTargetCity[0];
-    if (!linked) return;
+    setNewBannerError(null);
+
+    const linked = storesInTargetCity.find((s) => s.id === newBannerStoreId);
+    const linkCheck = validateBannerWhatsAppOrInternalLink(newBannerLink);
+    if (!linkCheck.ok) {
+      setNewBannerError(linkCheck.error ?? 'Link inválido.');
+      return;
+    }
+
+    if (!linked && !linkCheck.normalizedUrl) {
+      setNewBannerError(
+        'Vincule uma loja interna do mapa OU informe um link oficial do WhatsApp (https://wa.me/55...).'
+      );
+      return;
+    }
+
+    const fallbackStore = linked ?? storesInTargetCity[0];
+    const resolvedTitle = newBannerTitle.trim() || linked?.name || '';
+    if (!resolvedTitle) {
+      setNewBannerError('Informe o título/identificação do comércio anunciado.');
+      return;
+    }
+
+    const resolvedWaUrl =
+      linkCheck.normalizedUrl ||
+      (linked?.whatsappNumber ? `https://wa.me/${linked.whatsappNumber}` : undefined);
+
+    const resolvedBannerImage =
+      newBannerImage.trim() || linked?.facadePhoto?.trim() || linked?.logoUrl?.trim() || '';
+    if (!resolvedBannerImage) {
+      setNewBannerError(
+        'Envie uma imagem para o anúncio (JPG, PNG ou WebP até 2 MB) ou vincule uma loja com foto.'
+      );
+      return;
+    }
+
     const newBanner: ManagedBanner = {
       id: `banner-${Date.now()}`,
       city_slug: targetUtilityCitySlug,
-      sponsorTag: `Destaque · ${linked.name}`,
-      storeId: linked.id,
-      storeSlug: linked.slug,
-      category: linked.category,
+      sponsorTag: `Destaque · ${resolvedTitle}`,
+      storeId: linked?.id ?? fallbackStore?.id ?? '',
+      storeSlug: linked?.slug ?? fallbackStore?.slug ?? undefined,
+      category: linked?.category,
       campaignType: newBannerBadge,
-      title: newBannerTitle.trim() || linked.name,
-      subtitle: newBannerSubtitle.trim() || linked.deal.title,
+      title: resolvedTitle,
+      subtitle: newBannerSubtitle.trim() || linked?.deal.title || 'Oferta anunciada no Achou Local',
       ctaLabel: 'Ver vitrine',
-      imageUrl: newBannerImage.trim() || linked.facadePhoto,
+      imageUrl: resolvedBannerImage,
       accentLabel: newBannerBadge,
-      whatsappUrl: linked.whatsappNumber ? `https://wa.me/${linked.whatsappNumber}` : undefined,
+      whatsappUrl: resolvedWaUrl,
       order: cityBanners.length,
+      // Todo novo anúncio/banner entra obrigatoriamente como Pendente de Aprovação
+      status: 'pendente',
     };
     onUpdateState((prev) => ({
       ...prev,
@@ -334,26 +447,128 @@ export function AdminPanelModal({
     }));
     setNewBannerTitle('');
     setNewBannerSubtitle('');
+    setNewBannerStoreId('');
     setNewBannerImage('');
+    setNewBannerLink('');
+    setBannerStatusFilter('pendente');
     setAddingBanner(false);
   }
 
-  function handleBannerImageUpload(bannerId: string, e: ChangeEvent<HTMLInputElement>) {
+  function handleQuickBannerStatus(bannerId: string, nextStatus: BannerApprovalStatus) {
+    onUpdateState((prev) => ({
+      ...prev,
+      banners: prev.banners.map((b) =>
+        b.id === bannerId ? { ...b, status: nextStatus } : b
+      ),
+    }));
+  }
+
+  function openEditBanner(banner: ManagedBanner) {
+    setEditingBanner(banner);
+    setEditBannerTitle(banner.title);
+    setEditBannerSubtitle(banner.subtitle);
+    setEditBannerStoreId(banner.storeId);
+    setEditBannerBadge(banner.campaignType ?? 'OFERTA DO DIA');
+    setEditBannerImage(banner.imageUrl);
+    setEditBannerLink(banner.whatsappUrl ?? '');
+    setEditBannerStatus(banner.status ?? 'ativo');
+    setEditBannerError(null);
+  }
+
+  async function handleEditBannerFileUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateState((prev) => ({
-          ...prev,
-          banners: prev.banners.map((b) =>
-            b.id === bannerId ? { ...b, imageUrl: reader.result as string } : b
-          ),
-        }));
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    setEditBannerError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 640,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setEditBannerError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setEditBannerImage(res.dataUrl);
+  }
+
+  function handleSaveEditedBanner(e: FormEvent) {
+    e.preventDefault();
+    if (!editingBanner) return;
+    setEditBannerError(null);
+
+    const linked = storesInTargetCity.find((s) => s.id === editBannerStoreId);
+    const linkCheck = validateBannerWhatsAppOrInternalLink(editBannerLink);
+    if (!linkCheck.ok) {
+      setEditBannerError(linkCheck.error ?? 'Link inválido.');
+      return;
+    }
+
+    if (!linked && !linkCheck.normalizedUrl) {
+      setEditBannerError(
+        'Vincule uma loja interna do mapa OU informe um link oficial do WhatsApp (https://wa.me/55...).'
+      );
+      return;
+    }
+
+    if (!editBannerTitle.trim()) {
+      setEditBannerError('Informe o título do anúncio.');
+      return;
+    }
+
+    onUpdateState((prev) => ({
+      ...prev,
+      banners: prev.banners.map((b) =>
+        b.id === editingBanner.id
+          ? {
+              ...b,
+              title: editBannerTitle.trim(),
+              subtitle: editBannerSubtitle.trim(),
+              storeId: linked?.id ?? b.storeId,
+              storeSlug: linked?.slug ?? b.storeSlug,
+              category: linked?.category ?? b.category,
+              campaignType: editBannerBadge,
+              accentLabel: editBannerBadge,
+              imageUrl: editBannerImage.trim() || b.imageUrl,
+              whatsappUrl: linkCheck.normalizedUrl,
+              status: editBannerStatus,
+            }
+          : b
+      ),
+    }));
+    setEditingBanner(null);
+  }
+
+  async function handleBannerImageUpload(bannerId: string, e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBannerUploadError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 640,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setBannerUploadError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    onUpdateState((prev) => ({
+      ...prev,
+      banners: prev.banners.map((b) =>
+        b.id === bannerId ? { ...b, imageUrl: res.dataUrl! } : b
+      ),
+    }));
+  }
+
+  function handleConfirmDeleteBanner() {
+    if (!pendingDeleteBanner) return;
+    const delId = pendingDeleteBanner.id;
+    onUpdateState((prev) => ({
+      ...prev,
+      banners: prev.banners.filter((b) => b.id !== delId),
+    }));
+    setPendingDeleteBanner(null);
   }
 
   function toggleUtilityStore(storeId: string) {
@@ -561,6 +776,7 @@ export function AdminPanelModal({
               { id: 'lojas', label: '2. Estabelecimentos', icon: Store },
               { id: 'destaques', label: '3. Destaques & Barra', icon: Megaphone },
               { id: 'seo', label: '4. SEO & eDirectory', icon: Globe },
+              { id: 'contato', label: '5. Contato Oficial', icon: ShieldCheck },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -606,59 +822,11 @@ export function AdminPanelModal({
                 </div>
 
                 {newCityOpen && (
-                  <form
-                    onSubmit={handleCreateCity}
-                    className="rounded-xl bg-slate-900 border border-emerald-400/35 p-3 space-y-2"
-                  >
-                    <div className="grid grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        value={newCityName}
-                        onChange={(e) => setNewCityName(e.target.value)}
-                        placeholder="Nome da cidade"
-                        className="col-span-2 h-8 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        maxLength={2}
-                        value={newCityUf}
-                        onChange={(e) => setNewCityUf(e.target.value.toUpperCase())}
-                        placeholder="UF"
-                        className="h-8 rounded-lg bg-slate-950 border border-white/15 px-2 text-xs text-white uppercase"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={newCityLat}
-                        onChange={(e) => setNewCityLat(e.target.value)}
-                        placeholder="Latitude"
-                        className="h-8 rounded-lg bg-slate-950 border border-white/15 px-2 text-xs font-mono text-white"
-                      />
-                      <input
-                        type="text"
-                        value={newCityLng}
-                        onChange={(e) => setNewCityLng(e.target.value)}
-                        placeholder="Longitude"
-                        className="h-8 rounded-lg bg-slate-950 border border-white/15 px-2 text-xs font-mono text-white"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setNewCityOpen(false)}
-                        className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        className="h-7 px-3 rounded-lg bg-[#10B981] text-slate-950 text-xs font-bold cursor-pointer"
-                      >
-                        Criar
-                      </button>
-                    </div>
-                  </form>
+                  <IbgeCityImplantForm
+                    existingCities={state.cities}
+                    onCancel={() => setNewCityOpen(false)}
+                    onCreateCity={handleCreateCityFromIbge}
+                  />
                 )}
 
                 <div className="space-y-2">
@@ -712,27 +880,18 @@ export function AdminPanelModal({
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-slate-300">Nome</span>
-                    <input
-                      type="text"
-                      value={selectedCityForEdit.nome}
-                      onChange={(e) => updateCityField(selectedCityForEdit.slug, 'nome', e.target.value)}
-                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
-                    />
-                  </label>
-                  <label className="block space-y-1">
+                  <div className="block space-y-1">
+                    <span className="text-[11px] text-slate-300">Nome oficial</span>
+                    <div className="w-full h-9 rounded-lg bg-slate-950/70 border border-white/10 px-2.5 text-xs text-slate-100 flex items-center">
+                      <span className="truncate">{selectedCityForEdit.nome}</span>
+                    </div>
+                  </div>
+                  <div className="block space-y-1">
                     <span className="text-[11px] text-slate-300">Estado (UF)</span>
-                    <input
-                      type="text"
-                      maxLength={2}
-                      value={selectedCityForEdit.uf}
-                      onChange={(e) =>
-                        updateCityField(selectedCityForEdit.slug, 'uf', e.target.value.toUpperCase())
-                      }
-                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white uppercase"
-                    />
-                  </label>
+                    <div className="w-full h-9 rounded-lg bg-slate-950/70 border border-white/10 px-2.5 text-xs text-slate-100 uppercase flex items-center">
+                      {selectedCityForEdit.uf}
+                    </div>
+                  </div>
                   <label className="block space-y-1">
                     <span className="text-[11px] text-slate-300">Status</span>
                     <select
@@ -854,15 +1013,16 @@ export function AdminPanelModal({
                   <div className="relative h-24 rounded-xl bg-[#0B1322] border border-cyan-400/30 overflow-hidden">
                     <div className="absolute inset-y-0 right-0 w-[68%]">
                       {selectedCityForEdit.headerMode === 'foto' &&
-                      selectedCityForEdit.banner_cidade_url ? (
+                      selectedCityForEdit.banner_cidade_url?.trim() ? (
                         <img
-                          src={selectedCityForEdit.banner_cidade_url}
+                          src={selectedCityForEdit.banner_cidade_url.trim()}
                           alt=""
                           className="w-full h-full object-cover opacity-85"
                         />
-                      ) : selectedCityForEdit.headerMode === 'galeria3d' ? (
+                      ) : selectedCityForEdit.headerMode === 'galeria3d' &&
+                        getGallery3dSceneUrl(selectedCityForEdit.gallery3dPreset)?.trim() ? (
                         <img
-                          src={getGallery3dSceneUrl(selectedCityForEdit.gallery3dPreset)}
+                          src={getGallery3dSceneUrl(selectedCityForEdit.gallery3dPreset).trim()}
                           alt=""
                           className="w-full h-full object-cover object-right opacity-95"
                         />
@@ -954,35 +1114,45 @@ export function AdminPanelModal({
                   </div>
 
                   {/* Upload foto da cidade */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer">
-                      <ImagePlus className="w-3.5 h-3.5 text-[#10B981]" />
-                      <span>Upload foto (banner_cidade_url)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handleCityBannerUpload(selectedCityForEdit.slug, e)}
-                        className="sr-only"
-                      />
-                    </label>
-                    {selectedCityForEdit.banner_cidade_url && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onUpdateState((prev) => ({
-                            ...prev,
-                            cities: prev.cities.map((c) =>
-                              c.slug === selectedCityForEdit.slug
-                                ? { ...c, banner_cidade_url: null, headerMode: 'neon' }
-                                : c
-                            ),
-                          }));
-                        }}
-                        className="h-9 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-bold text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#10B981]" />
+                        <span>Upload foto da cidade (JPG/PNG/WebP até 2 MB)</span>
+                        <input
+                          type="file"
+                          accept={IMAGE_ACCEPT_ATTR}
+                          onChange={(e) => void handleCityBannerUpload(selectedCityForEdit.slug, e)}
+                          className="sr-only"
+                        />
+                      </label>
+                      {selectedCityForEdit.banner_cidade_url && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateState((prev) => ({
+                              ...prev,
+                              cities: prev.cities.map((c) =>
+                                c.slug === selectedCityForEdit.slug
+                                  ? { ...c, banner_cidade_url: null, headerMode: 'neon' }
+                                  : c
+                              ),
+                            }));
+                          }}
+                          className="h-9 px-3 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-bold text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remover foto</span>
+                        </button>
+                      )}
+                    </div>
+                    {cityUploadError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-xs font-semibold text-rose-200"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Remover foto</span>
-                      </button>
+                        {cityUploadError}
+                      </div>
                     )}
                   </div>
 
@@ -1037,7 +1207,10 @@ export function AdminPanelModal({
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center flex-wrap gap-1.5">
                   {STATUS_TABS.map((t) => {
-                    const count = cityFilteredStores.filter((s) => s.status === t.id).length;
+                    const count =
+                      t.id === 'todos'
+                        ? cityFilteredStores.length
+                        : cityFilteredStores.filter((s) => s.status === t.id).length;
                     const active = statusFilter === t.id;
                     return (
                       <button
@@ -1127,17 +1300,35 @@ export function AdminPanelModal({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {tabStores.map((store) => {
                     const p = store.plan ?? store.planTier ?? 'basico';
+                    const meta = STATUS_META[store.status] ?? STATUS_META.ativo;
                     return (
                       <div
                         key={store.id}
-                        className="rounded-2xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-col justify-between gap-3"
+                        className={[
+                          'rounded-2xl bg-slate-900/90 border p-3.5 flex flex-col justify-between gap-3 transition-colors',
+                          store.status === 'pendente'
+                            ? 'border-amber-400/40'
+                            : store.status === 'pausado'
+                              ? 'border-rose-500/35 opacity-90'
+                              : 'border-white/10',
+                        ].join(' ')}
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <img
-                            src={store.logoUrl ?? store.facadePhoto}
-                            alt=""
-                            className="w-11 h-11 rounded-xl object-cover bg-slate-950 border border-white/10 shrink-0"
-                          />
+                          {(() => {
+                            const storeThumb =
+                              store.logoUrl?.trim() || store.facadePhoto?.trim() || '';
+                            return storeThumb ? (
+                              <img
+                                src={storeThumb}
+                                alt=""
+                                className="w-11 h-11 rounded-xl object-cover bg-slate-950 border border-white/10 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-xl bg-slate-800 border border-white/10 flex items-center justify-center shrink-0 text-slate-300 text-xs font-extrabold">
+                                {store.name.slice(0, 2).toUpperCase()}
+                              </div>
+                            );
+                          })()}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
                               <span className="font-semibold text-cyan-300">{store.category}</span>
@@ -1153,6 +1344,14 @@ export function AdminPanelModal({
                               >
                                 {p}
                               </span>
+                              <span
+                                className={[
+                                  'px-1.5 py-0.5 rounded border font-bold whitespace-nowrap',
+                                  meta.badgeClass,
+                                ].join(' ')}
+                              >
+                                {meta.label}
+                              </span>
                               {store.instagram && (
                                 <Instagram className="w-3 h-3 text-pink-400" />
                               )}
@@ -1162,58 +1361,77 @@ export function AdminPanelModal({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingStore(store);
-                              setEditorOpen(true);
-                            }}
-                            className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Editar</span>
-                          </button>
+                        <div className="space-y-2">
+                          <label className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-slate-400 font-semibold shrink-0">
+                              Status público:
+                            </span>
+                            <select
+                              value={store.status}
+                              onChange={(e) =>
+                                handleQuickStoreStatus(
+                                  store.id,
+                                  e.target.value as StoreApprovalStatus
+                                )
+                              }
+                              aria-label={`Alterar status de ${store.name}`}
+                              className={[
+                                'flex-1 min-w-0 h-8 rounded-lg border px-2 text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-[#00D2FF] cursor-pointer',
+                                meta.selectClass,
+                              ].join(' ')}
+                            >
+                              <option value="ativo" className="bg-slate-950 text-emerald-300">
+                                Ativo (visível no mapa e banners)
+                              </option>
+                              <option value="pendente" className="bg-slate-950 text-amber-300">
+                                Pendente de Aprovação (oculto)
+                              </option>
+                              <option value="pausado" className="bg-slate-950 text-rose-300">
+                                Pausado / Bloqueado (desligado)
+                              </option>
+                            </select>
+                          </label>
 
-                          {store.status !== 'ativo' && (
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleQuickStoreStatus(store.id, 'ativo')}
-                              className="h-8 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] font-bold text-emerald-300 cursor-pointer"
+                              onClick={() => {
+                                setEditingStore(store);
+                                setEditorOpen(true);
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
                             >
-                              Aprovar / Ativar
+                              <Pencil className="w-3 h-3" />
+                              <span>Editar</span>
                             </button>
-                          )}
 
-                          {store.status === 'ativo' && (
                             <button
                               type="button"
-                              onClick={() => handleQuickStoreStatus(store.id, 'pausado')}
-                              className="h-8 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-[11px] font-bold text-amber-300 cursor-pointer"
+                              disabled={store.status !== 'ativo'}
+                              title={
+                                store.status === 'ativo'
+                                  ? 'Visualizar este comércio no mapa público'
+                                  : 'Ative o comércio para exibi-lo no mapa público'
+                              }
+                              onClick={() => {
+                                onFocusStoreOnMap(store.city_slug, store.id);
+                                onClose();
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:cursor-not-allowed border border-cyan-400/35 text-[11px] font-bold text-cyan-300 cursor-pointer"
                             >
-                              Pausar
+                              Ver no mapa
                             </button>
-                          )}
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onFocusStoreOnMap(store.city_slug, store.id);
-                              onClose();
-                            }}
-                            className="h-8 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-bold text-cyan-300 cursor-pointer"
-                          >
-                            Ver no mapa
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStore(store.id)}
-                            aria-label={`Excluir ${store.name}`}
-                            className="ml-auto h-8 w-8 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteStore(store)}
+                              className="ml-auto h-8 px-2.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 border border-rose-400/30 text-[11px] font-bold text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span className="hidden sm:inline">Excluir definitivamente</span>
+                              <span className="sm:hidden">Excluir</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1234,17 +1452,72 @@ export function AdminPanelModal({
                       Cards Superiores em Destaque ({cityBanners.length})
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      Ordene a posição, troque a foto e defina o selo do card para {targetUtilityCitySlug}.
+                      Moderação completa de anúncios para {targetUtilityCitySlug}. Novos cards entram sempre como Pendente de Aprovação.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setAddingBanner((v) => !v)}
+                    onClick={() => {
+                      setAddingBanner((v) => !v);
+                      setNewBannerError(null);
+                    }}
                     className="h-8 px-3 rounded-lg bg-[#00D2FF] text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Novo Card</span>
+                    <span>Novo Card / Anúncio</span>
                   </button>
+                </div>
+
+                {/* Orientação direta obrigatória */}
+                <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed">
+                  <strong className="text-amber-300">Orientação de envio:</strong>{' '}
+                  {MEDIA_GUIDANCE_NOTICE}
+                </div>
+
+                {bannerUploadError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-rose-500/15 border border-rose-400/45 px-3.5 py-2.5 text-xs font-semibold text-rose-200 flex items-start justify-between gap-2"
+                  >
+                    <span>{bannerUploadError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setBannerUploadError(null)}
+                      aria-label="Fechar alerta"
+                      className="text-rose-200 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Filtros de status dos anúncios/banners */}
+                <div className="flex items-center flex-wrap gap-1.5">
+                  {STATUS_TABS.map((t) => {
+                    const count =
+                      t.id === 'todos'
+                        ? cityBanners.length
+                        : cityBanners.filter((b) => (b.status ?? 'ativo') === t.id).length;
+                    const active = bannerStatusFilter === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setBannerStatusFilter(t.id)}
+                        className={[
+                          'h-8 px-3 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer',
+                          active
+                            ? 'bg-[#00D2FF]/20 border-[#00D2FF] text-[#00D2FF]'
+                            : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white',
+                        ].join(' ')}
+                      >
+                        <span>{t.label}</span>
+                        <span className="px-1.5 rounded-full bg-black/35 text-[10px] font-mono">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {addingBanner && (
@@ -1252,13 +1525,24 @@ export function AdminPanelModal({
                     onSubmit={handleAddBanner}
                     className="rounded-xl bg-slate-900 border border-cyan-400/35 p-3.5 space-y-2.5"
                   >
+                    <p className="text-[11px] font-bold text-amber-300">
+                      Novo anúncio entra como &ldquo;Pendente de Aprovação&rdquo; até liberação manual.
+                    </p>
+                    {newBannerError && (
+                      <div
+                        role="alert"
+                        className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-xs font-semibold text-rose-200"
+                      >
+                        {newBannerError}
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <select
                         value={newBannerStoreId}
                         onChange={(e) => setNewBannerStoreId(e.target.value)}
                         className="h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
                       >
-                        <option value="">Escolher estabelecimento...</option>
+                        <option value="">Vincular loja do mapa...</option>
                         {storesInTargetCity.map((s) => (
                           <option key={s.id} value={s.id}>
                             {s.name}
@@ -1280,14 +1564,14 @@ export function AdminPanelModal({
                         type="text"
                         value={newBannerTitle}
                         onChange={(e) => setNewBannerTitle(e.target.value)}
-                        placeholder="Título do card (opcional)"
+                        placeholder="Título / comércio anunciado"
                         className="h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
                       />
                       <input
                         type="text"
-                        value={newBannerImage}
-                        onChange={(e) => setNewBannerImage(e.target.value)}
-                        placeholder="URL da foto de fundo (opcional)"
+                        value={newBannerLink}
+                        onChange={(e) => setNewBannerLink(e.target.value)}
+                        placeholder="Link WhatsApp oficial (https://wa.me/55...) ou #loja=..."
                         className="h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
                       />
                     </div>
@@ -1295,13 +1579,35 @@ export function AdminPanelModal({
                       type="text"
                       value={newBannerSubtitle}
                       onChange={(e) => setNewBannerSubtitle(e.target.value)}
-                      placeholder="Subtítulo curto"
+                      placeholder="Oferta real / subtítulo curto"
                       className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
                     />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/35 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>{newBannerImage ? 'Trocar imagem do anúncio' : 'Enviar imagem (JPG/PNG/WebP até 2 MB)'}</span>
+                        <input
+                          type="file"
+                          accept={IMAGE_ACCEPT_ATTR}
+                          onChange={(e) => void handleNewBannerFileUpload(e)}
+                          className="sr-only"
+                        />
+                      </label>
+                      {newBannerImage.trim() && (
+                        <img
+                          src={newBannerImage.trim()}
+                          alt="Prévia"
+                          className="h-9 w-16 rounded-md object-cover border border-white/15"
+                        />
+                      )}
+                    </div>
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
-                        onClick={() => setAddingBanner(false)}
+                        onClick={() => {
+                          setAddingBanner(false);
+                          setNewBannerError(null);
+                        }}
                         className="text-xs text-slate-400 hover:text-white cursor-pointer"
                       >
                         Cancelar
@@ -1310,93 +1616,161 @@ export function AdminPanelModal({
                         type="submit"
                         className="h-8 px-3.5 rounded-lg bg-[#10B981] text-slate-950 text-xs font-extrabold cursor-pointer"
                       >
-                        Adicionar Card
+                        Enviar para Aprovação
                       </button>
                     </div>
                   </form>
                 )}
 
                 <div className="space-y-2">
-                  {cityBanners.map((banner, idx) => (
-                    <div
-                      key={banner.id}
-                      className="rounded-xl bg-slate-900/90 border border-white/10 p-3 flex flex-wrap sm:flex-nowrap items-center gap-3"
-                    >
-                      <img
-                        src={banner.imageUrl}
-                        alt=""
-                        className="w-16 h-11 rounded-lg object-cover bg-slate-950 shrink-0"
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-xs font-bold text-white truncate">{banner.title}</p>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            value={banner.campaignType ?? 'ANÚNCIO MASTER'}
-                            onChange={(e) =>
-                              onUpdateState((prev) => ({
-                                ...prev,
-                                banners: prev.banners.map((b) =>
-                                  b.id === banner.id
-                                    ? { ...b, campaignType: e.target.value as HighlightBadge }
-                                    : b
-                                ),
-                              }))
-                            }
-                            className="h-7 rounded-md bg-slate-950 border border-white/15 px-1.5 text-[10.5px] text-amber-300 font-bold"
-                          >
-                            {BADGE_OPTIONS.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                          <label className="h-7 px-2 rounded-md bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] text-slate-200 inline-flex items-center gap-1 cursor-pointer">
-                            <ImagePlus className="w-3 h-3 text-[#00D2FF]" />
-                            <span>Trocar foto</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => handleBannerImageUpload(banner.id, e)}
-                              className="sr-only"
-                            />
-                          </label>
+                  {cityBanners
+                    .filter((b) =>
+                      bannerStatusFilter === 'todos'
+                        ? true
+                        : (b.status ?? 'ativo') === bannerStatusFilter
+                    )
+                    .map((banner, idx, arr) => {
+                      const bStatus: BannerApprovalStatus = banner.status ?? 'ativo';
+                      const bMeta = STATUS_META[bStatus];
+                      return (
+                        <div
+                          key={banner.id}
+                          className={[
+                            'rounded-xl bg-slate-900/90 border p-3 flex flex-col gap-2.5',
+                            bStatus === 'pendente'
+                              ? 'border-amber-400/45'
+                              : bStatus === 'pausado'
+                                ? 'border-rose-500/35 opacity-90'
+                                : 'border-white/10',
+                          ].join(' ')}
+                        >
+                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
+                            {banner.imageUrl?.trim() ? (
+                              <img
+                                src={banner.imageUrl.trim()}
+                                alt=""
+                                className="w-16 h-11 rounded-lg object-cover bg-slate-950 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-16 h-11 rounded-lg bg-slate-800 border border-white/10 flex items-center justify-center shrink-0 text-slate-400">
+                                <ImagePlus className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center flex-wrap gap-1.5">
+                                <p className="text-xs font-bold text-white truncate">
+                                  {banner.title}
+                                </p>
+                                <span
+                                  className={[
+                                    'px-1.5 py-0.5 rounded border text-[9.5px] font-bold whitespace-nowrap',
+                                    bMeta.badgeClass,
+                                  ].join(' ')}
+                                >
+                                  {bMeta.label}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {banner.subtitle}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0 ml-auto">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveBannerOrder(banner.id, -1)}
+                                aria-label="Mover card para cima"
+                                className="w-7 h-7 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === arr.length - 1}
+                                onClick={() => moveBannerOrder(banner.id, 1)}
+                                aria-label="Mover card para baixo"
+                                className="w-7 h-7 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              value={banner.campaignType ?? 'ANÚNCIO MASTER'}
+                              onChange={(e) =>
+                                onUpdateState((prev) => ({
+                                  ...prev,
+                                  banners: prev.banners.map((b) =>
+                                    b.id === banner.id
+                                      ? { ...b, campaignType: e.target.value as HighlightBadge }
+                                      : b
+                                  ),
+                                }))
+                              }
+                              className="h-7 rounded-md bg-slate-950 border border-white/15 px-1.5 text-[10.5px] text-amber-300 font-bold"
+                            >
+                              {BADGE_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+
+                            <label className="h-7 px-2 rounded-md bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] text-slate-200 inline-flex items-center gap-1 cursor-pointer">
+                              <ImagePlus className="w-3 h-3 text-[#00D2FF]" />
+                              <span>Trocar foto</span>
+                              <input
+                                type="file"
+                                accept={IMAGE_ACCEPT_ATTR}
+                                onChange={(e) => void handleBannerImageUpload(banner.id, e)}
+                                className="sr-only"
+                              />
+                            </label>
+
+                            {bStatus !== 'ativo' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickBannerStatus(banner.id, 'ativo')}
+                                className="h-7 px-2.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[10.5px] font-bold text-emerald-300 cursor-pointer"
+                              >
+                                Aprovar
+                              </button>
+                            )}
+
+                            {bStatus !== 'pausado' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickBannerStatus(banner.id, 'pausado')}
+                                className="h-7 px-2.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-[10.5px] font-bold text-amber-300 cursor-pointer"
+                              >
+                                Pausar
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => openEditBanner(banner)}
+                              className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-white/15 text-[10.5px] font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Editar</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteBanner(banner)}
+                              aria-label="Excluir anúncio"
+                              className="ml-auto h-7 px-2.5 rounded-md bg-rose-500/10 hover:bg-rose-500/25 border border-rose-400/30 text-[10.5px] font-bold text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Excluir</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0 ml-auto">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => moveBannerOrder(banner.id, -1)}
-                          aria-label="Mover card para cima"
-                          className="w-7 h-7 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === cityBanners.length - 1}
-                          onClick={() => moveBannerOrder(banner.id, 1)}
-                          aria-label="Mover card para baixo"
-                          className="w-7 h-7 rounded-lg bg-slate-800 disabled:opacity-30 flex items-center justify-center cursor-pointer"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateState((prev) => ({
-                              ...prev,
-                              banners: prev.banners.filter((b) => b.id !== banner.id),
-                            }))
-                          }
-                          aria-label="Remover card"
-                          className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                      );
+                    })}
                 </div>
               </div>
 
@@ -1624,6 +1998,126 @@ export function AdminPanelModal({
               </div>
             </div>
           )}
+          {/* ETAPA 5 – CONTATO OFICIAL DO ACHOU LOCAL (LGPD, TERMOS E SUPORTE) */}
+          {activeTab === 'contato' && (
+            <div className="max-w-2xl space-y-4">
+              <div className="rounded-2xl bg-slate-900/90 border border-cyan-400/30 p-5 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white">
+                      Contato Oficial do Achou Local
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">
+                      Estes dados são exibidos automaticamente no rodapé institucional
+                      (modais <strong className="text-slate-200">Política de Privacidade (LGPD)</strong> e{' '}
+                      <strong className="text-slate-200">Termos de Uso e Moderação</strong>), no card de
+                      cidades em implantação e no envio de novos cadastros.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-cyan-300" />
+                      E-mail oficial (LGPD / Remoção / Suporte)
+                    </span>
+                    <input
+                      type="email"
+                      value={state.officialContact.email}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setContactSavedNotice(false);
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          officialContact: {
+                            ...prev.officialContact,
+                            email: value,
+                          },
+                        }));
+                      }}
+                      placeholder="contato@achoulocal.com.br"
+                      className="w-full h-10 rounded-xl bg-slate-950 border border-white/15 px-3 text-xs sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300 inline-flex items-center gap-1.5">
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                      WhatsApp oficial (com DDD)
+                    </span>
+                    <input
+                      type="tel"
+                      value={state.officialContact.whatsappDisplay}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const digits = normalizeWhatsappDigits(raw);
+                        setContactSavedNotice(false);
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          officialContact: {
+                            ...prev.officialContact,
+                            whatsappNumber: digits,
+                            whatsappDisplay: raw,
+                          },
+                        }));
+                      }}
+                      onBlur={() => {
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          officialContact: {
+                            ...prev.officialContact,
+                            whatsappDisplay: formatWhatsappDisplay(
+                              prev.officialContact.whatsappNumber
+                            ),
+                          },
+                        }));
+                      }}
+                      placeholder="(32) 99935-8006"
+                      className="w-full h-10 rounded-xl bg-slate-950 border border-white/15 px-3 text-xs sm:text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#10B981]"
+                    />
+                    {state.officialContact.whatsappNumber && (
+                      <span className="block text-[10.5px] font-mono text-emerald-300 truncate">
+                        Link ativo: https://wa.me/{state.officialContact.whatsappNumber}
+                      </span>
+                    )}
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                  <span className="text-[11px] text-slate-400">
+                    Alterações salvas automaticamente neste navegador.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateState((prev) => ({
+                        ...prev,
+                        officialContact: {
+                          email: prev.officialContact.email.trim(),
+                          whatsappNumber: normalizeWhatsappDigits(
+                            prev.officialContact.whatsappNumber
+                          ),
+                          whatsappDisplay: formatWhatsappDisplay(
+                            prev.officialContact.whatsappNumber
+                          ),
+                        },
+                      }));
+                      setContactSavedNotice(true);
+                      window.setTimeout(() => setContactSavedNotice(false), 2500);
+                    }}
+                    className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{contactSavedNotice ? 'Contato salvo!' : 'Confirmar contato oficial'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -1658,6 +2152,261 @@ export function AdminPanelModal({
             setEditingStore(null);
           }}
         />
+      )}
+
+      {/* Modal de confirmação para exclusão definitiva */}
+      {pendingDeleteStore && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão definitiva"
+          onClick={() => setPendingDeleteStore(null)}
+          className="fixed inset-0 z-[980] bg-slate-950/85 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-rose-500/45 shadow-2xl p-5 space-y-4 text-slate-100"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  Excluir definitivamente?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Tem certeza que deseja excluir{' '}
+                  <strong className="text-white">{pendingDeleteStore.name}</strong>? O
+                  estabelecimento e seus banners serão removidos imediatamente do Achou Local.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteStore(null)}
+                className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteStore}
+                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir definitivamente</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal de edição de banner / anúncio */}
+      {editingBanner && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Editar anúncio / banner"
+          onClick={() => setEditingBanner(null)}
+          className="fixed inset-0 z-[980] bg-slate-950/85 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+        >
+          <form
+            onSubmit={handleSaveEditedBanner}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90dvh] rounded-2xl bg-[#0B1322] border border-cyan-400/35 shadow-2xl flex flex-col overflow-hidden text-slate-100"
+          >
+            <div className="shrink-0 px-4 sm:px-5 py-3.5 bg-[#0F172A] border-b border-white/10 flex items-center justify-between gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                Editar Anúncio / Banner
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingBanner(null)}
+                aria-label="Fechar edição"
+                className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3">
+              {editBannerError && (
+                <div
+                  role="alert"
+                  className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-xs font-semibold text-rose-200"
+                >
+                  {editBannerError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-300">Status do anúncio</span>
+                  <select
+                    value={editBannerStatus}
+                    onChange={(e) => setEditBannerStatus(e.target.value as BannerApprovalStatus)}
+                    className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                  >
+                    <option value="ativo">Ativo</option>
+                    <option value="pendente">Pendente de Aprovação</option>
+                    <option value="pausado">Pausado / Bloqueado</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold text-slate-300">Selo</span>
+                  <select
+                    value={editBannerBadge}
+                    onChange={(e) => setEditBannerBadge(e.target.value as HighlightBadge)}
+                    className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                  >
+                    {BADGE_OPTIONS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Loja vinculada no mapa</span>
+                <select
+                  value={editBannerStoreId}
+                  onChange={(e) => setEditBannerStoreId(e.target.value)}
+                  className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                >
+                  <option value="">Sem loja vinculada (exige WhatsApp oficial)</option>
+                  {storesInTargetCity.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Título do anúncio</span>
+                <input
+                  type="text"
+                  value={editBannerTitle}
+                  onChange={(e) => setEditBannerTitle(e.target.value)}
+                  className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Oferta / subtítulo</span>
+                <input
+                  type="text"
+                  value={editBannerSubtitle}
+                  onChange={(e) => setEditBannerSubtitle(e.target.value)}
+                  className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">
+                  Link WhatsApp oficial (https://wa.me/55...) ou interno (#loja=...)
+                </span>
+                <input
+                  type="text"
+                  value={editBannerLink}
+                  onChange={(e) => setEditBannerLink(e.target.value)}
+                  placeholder="https://wa.me/5532999990000"
+                  className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/35 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer">
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Trocar imagem (JPG/PNG/WebP até 2 MB)</span>
+                  <input
+                    type="file"
+                    accept={IMAGE_ACCEPT_ATTR}
+                    onChange={(e) => void handleEditBannerFileUpload(e)}
+                    className="sr-only"
+                  />
+                </label>
+                {editBannerImage.trim() && (
+                  <img
+                    src={editBannerImage.trim()}
+                    alt="Prévia"
+                    className="h-9 w-16 rounded-md object-cover border border-white/15"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="shrink-0 px-4 sm:px-5 py-3 bg-[#0F172A] border-t border-white/10 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingBanner(null)}
+                className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                Salvar Anúncio
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal de confirmação para exclusão definitiva de banner/anúncio */}
+      {pendingDeleteBanner && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão do anúncio"
+          onClick={() => setPendingDeleteBanner(null)}
+          className="fixed inset-0 z-[985] bg-slate-950/85 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-rose-500/45 shadow-2xl p-5 space-y-4 text-slate-100"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  Excluir anúncio definitivamente?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Tem certeza que deseja excluir o anúncio{' '}
+                  <strong className="text-white">{pendingDeleteBanner.title}</strong>?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteBanner(null)}
+                className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteBanner}
+                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir anúncio</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

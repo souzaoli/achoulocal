@@ -31,6 +31,11 @@ import {
   type ManagedStoreItem,
   type StoreApprovalStatus,
 } from '../services/achouLocalStore';
+import {
+  IMAGE_ACCEPT_ATTR,
+  MEDIA_GUIDANCE_NOTICE,
+  validateAndCompressImage,
+} from '../utils/mediaUpload';
 
 interface StoreEditorModalProps {
   initialStore: ManagedStoreItem | null;
@@ -155,6 +160,7 @@ export function StoreEditorModal({
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Passo 1 — Identificação
   const [name, setName] = useState(initialStore?.name ?? '');
@@ -259,58 +265,102 @@ export function StoreEditorModal({
     : '';
   const normalizedIg = normalizeInstagramUrl(instagramInput);
 
+  async function processSingleImage(
+    file: File,
+    onDone: (dataUrl: string) => void,
+    maxWidth = 1280,
+    maxHeight = 1280
+  ) {
+    setUploadError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth,
+      maxHeight,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setUploadError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    onDone(res.dataUrl);
+  }
+
+  async function processMultipleImages(
+    files: File[],
+    limit: number,
+    onBatchDone: (urls: string[]) => void,
+    maxWidth = 1280,
+    maxHeight = 1280
+  ) {
+    setUploadError(null);
+    const added: string[] = [];
+    const errors: string[] = [];
+    for (const file of files.slice(0, limit)) {
+      const res = await validateAndCompressImage(file, {
+        maxWidth,
+        maxHeight,
+        quality: 0.8,
+      });
+      if (!res.ok || !res.dataUrl) {
+        errors.push(res.error ?? `Falha ao validar "${file.name}".`);
+      } else {
+        added.push(res.dataUrl);
+      }
+    }
+    if (added.length > 0) onBatchDone(added);
+    if (errors.length > 0) setUploadError(errors[0]);
+  }
+
+  function handleLogoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void processSingleImage(file, setLogoUrl, 512, 512);
+  }
+
+  function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void processSingleImage(file, setBannerUrl, 1280, 720);
+  }
+
+  function handleBannerSlideUpload(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const remaining = Math.max(0, maxExtraBannerSlides - bannerSlides.length);
+    if (remaining === 0 || files.length === 0) return;
+    void processMultipleImages(
+      files,
+      remaining,
+      (urls) => setBannerSlides((prev) => [...prev, ...urls].slice(0, maxExtraBannerSlides)),
+      1280,
+      720
+    );
+  }
+
+  function handleGalleryUpload(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const remaining = Math.max(0, maxGalleryPhotos - galleryUrls.length);
+    if (remaining === 0 || files.length === 0) return;
+    void processMultipleImages(files, remaining, (urls) =>
+      setGalleryUrls((prev) => [...prev, ...urls].slice(0, maxGalleryPhotos))
+    );
+  }
+
+  function handleFlyerUpload(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    void processMultipleImages(files, 6, (urls) =>
+      setFlyerPages((prev) => [...prev, ...urls])
+    );
+  }
+
   function readFileAsDataUrl(file: File, onDone: (dataUrl: string) => void) {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') onDone(reader.result);
     };
     reader.readAsDataURL(file);
-  }
-
-  function handleLogoUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) readFileAsDataUrl(file, setLogoUrl);
-    e.target.value = '';
-  }
-
-  function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (file) readFileAsDataUrl(file, setBannerUrl);
-    e.target.value = '';
-  }
-
-  function handleBannerSlideUpload(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    const remaining = Math.max(0, maxExtraBannerSlides - bannerSlides.length);
-    files.slice(0, remaining).forEach((file) => {
-      readFileAsDataUrl(file, (url) => {
-        setBannerSlides((prev) =>
-          prev.length < maxExtraBannerSlides ? [...prev, url] : prev
-        );
-      });
-    });
-    e.target.value = '';
-  }
-
-  function handleGalleryUpload(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    const remaining = Math.max(0, maxGalleryPhotos - galleryUrls.length);
-    files.slice(0, remaining).forEach((file) => {
-      readFileAsDataUrl(file, (url) => {
-        setGalleryUrls((prev) => (prev.length < maxGalleryPhotos ? [...prev, url] : prev));
-      });
-    });
-    e.target.value = '';
-  }
-
-  function handleFlyerUpload(e: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    files.slice(0, 6).forEach((file) => {
-      readFileAsDataUrl(file, (url) => {
-        setFlyerPages((prev) => [...prev, url]);
-      });
-    });
-    e.target.value = '';
   }
 
   function handleVideoUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -432,7 +482,7 @@ export function StoreEditorModal({
       planTier: plan,
       deliveryMode,
       status,
-      vitrineAutorizada: status === 'ativo' || status === 'teste',
+      vitrineAutorizada: status === 'ativo',
       brandColor,
       pin_cor_borda: brandColor,
       logoUrl: logoUrl.trim() || undefined,
@@ -679,10 +729,9 @@ export function StoreEditorModal({
                     onChange={(e) => setStatus(e.target.value as StoreApprovalStatus)}
                     className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
                   >
-                    <option value="pendente">Pendente de Aprovação</option>
                     <option value="ativo">Ativo</option>
-                    <option value="teste">Em Teste</option>
-                    <option value="pausado">Pausado</option>
+                    <option value="pendente">Pendente de Aprovação</option>
+                    <option value="pausado">Pausado / Bloqueado</option>
                   </select>
                 </label>
               </div>
@@ -1001,6 +1050,28 @@ export function StoreEditorModal({
 
           {step === 4 && (
             <div className="space-y-4">
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed">
+                <strong className="text-amber-300">Orientação de envio:</strong>{' '}
+                {MEDIA_GUIDANCE_NOTICE}
+              </div>
+
+              {uploadError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-500/15 border border-rose-400/45 px-3.5 py-2.5 text-xs font-semibold text-rose-200 flex items-start justify-between gap-2"
+                >
+                  <span>{uploadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadError(null)}
+                    aria-label="Fechar alerta"
+                    className="text-rose-200 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* 1. LOGO DA EMPRESA (todos os planos) */}
               <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-3">
                 <div>
@@ -1013,8 +1084,8 @@ export function StoreEditorModal({
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="w-16 h-16 rounded-2xl bg-slate-950 border border-white/15 overflow-hidden flex items-center justify-center shrink-0">
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Prévia do logo" className="w-full h-full object-cover" />
+                    {logoUrl.trim() ? (
+                      <img src={logoUrl.trim()} alt="Prévia do logo" className="w-full h-full object-cover" />
                     ) : (
                       <ImagePlus className="w-5 h-5 text-slate-500" />
                     )}
@@ -1023,7 +1094,7 @@ export function StoreEditorModal({
                     <label className="min-h-[36px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer">
                       <ImagePlus className="w-3.5 h-3.5 text-[#00D2FF]" />
                       <span>{logoUrl ? 'Trocar Logo' : 'Enviar Logo'}</span>
-                      <input type="file" accept="image/*" onChange={handleLogoUpload} className="sr-only" />
+                      <input type="file" accept={IMAGE_ACCEPT_ATTR} onChange={handleLogoUpload} className="sr-only" />
                     </label>
                     {logoUrl && (
                       <button
@@ -1080,9 +1151,9 @@ export function StoreEditorModal({
                 </div>
 
                 <div className="relative w-full aspect-[16/5] rounded-xl bg-slate-950 border border-white/15 overflow-hidden flex items-center justify-center">
-                  {bannerUrl ? (
+                  {bannerUrl.trim() ? (
                     <img
-                      src={bannerUrl}
+                      src={bannerUrl.trim()}
                       alt="Prévia do banner da loja"
                       className="w-full h-full object-cover"
                     />
@@ -1098,7 +1169,7 @@ export function StoreEditorModal({
                   <label className="min-h-[36px] px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-xs font-bold text-emerald-200 inline-flex items-center gap-1.5 cursor-pointer">
                     <ImagePlus className="w-3.5 h-3.5" />
                     <span>{bannerUrl ? 'Trocar Banner da Loja' : 'Enviar Banner da Loja'}</span>
-                    <input type="file" accept="image/*" onChange={handleBannerUpload} className="sr-only" />
+                    <input type="file" accept={IMAGE_ACCEPT_ATTR} onChange={handleBannerUpload} className="sr-only" />
                   </label>
                   {bannerUrl && (
                     <button
@@ -1121,12 +1192,13 @@ export function StoreEditorModal({
                       <span className="text-slate-400">Use as setas para reordenar</span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {bannerSlides.map((url, idx) => (
+                      {bannerSlides.map((url, idx) =>
+                        url?.trim() ? (
                         <div
                           key={`${idx}-${url.slice(0, 18)}`}
                           className="relative aspect-[16/9] rounded-lg overflow-hidden border border-cyan-400/35 bg-black"
                         >
-                          <img src={url} alt={`Slide ${idx + 2}`} className="w-full h-full object-cover" />
+                          <img src={url.trim()} alt={`Slide ${idx + 2}`} className="w-full h-full object-cover" />
                           <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-slate-950/80 text-[9.5px] font-bold text-cyan-200 font-mono">
                             #{idx + 2}
                           </span>
@@ -1175,14 +1247,15 @@ export function StoreEditorModal({
                             </div>
                           )}
                         </div>
-                      ))}
+                        ) : null
+                      )}
                       {bannerSlides.length < maxExtraBannerSlides && (
                         <label className="aspect-[16/9] rounded-lg border border-dashed border-cyan-400/45 bg-slate-950/70 hover:bg-slate-800/70 flex flex-col items-center justify-center gap-1 text-[10px] text-cyan-300 cursor-pointer">
                           <ImagePlus className="w-4 h-4" />
                           <span>+ Slide</span>
                           <input
                             type="file"
-                            accept="image/*"
+                            accept={IMAGE_ACCEPT_ATTR}
                             multiple
                             onChange={handleBannerSlideUpload}
                             className="sr-only"
@@ -1212,9 +1285,9 @@ export function StoreEditorModal({
                   </label>
 
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                    {galleryUrls.map((url, idx) => (
+                    {galleryUrls.filter((u) => Boolean(u?.trim())).map((url, idx) => (
                       <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border border-white/15 bg-black">
-                        <img src={url} alt="" className="w-full h-full object-cover" />
+                        <img src={url.trim()} alt="" className="w-full h-full object-cover" />
                         <button
                           type="button"
                           onClick={() => setGalleryUrls((prev) => prev.filter((_, i) => i !== idx))}
@@ -1230,7 +1303,7 @@ export function StoreEditorModal({
                         <span>Adicionar</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept={IMAGE_ACCEPT_ATTR}
                           multiple
                           onChange={handleGalleryUpload}
                           className="sr-only"
@@ -1257,7 +1330,7 @@ export function StoreEditorModal({
                     <label className="min-h-[34px] px-3 rounded-lg bg-slate-900 border border-amber-400/35 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer">
                       <Newspaper className="w-3.5 h-3.5" />
                       <span>Upload Encarte ({flyerPages.length})</span>
-                      <input type="file" accept="image/*" multiple onChange={handleFlyerUpload} className="sr-only" />
+                      <input type="file" accept={IMAGE_ACCEPT_ATTR} multiple onChange={handleFlyerUpload} className="sr-only" />
                     </label>
 
                     <label className="min-h-[34px] px-3 rounded-lg bg-slate-900 border border-amber-400/35 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer">

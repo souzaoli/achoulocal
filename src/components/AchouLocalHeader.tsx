@@ -1,20 +1,62 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, MapPin } from 'lucide-react';
+import {
+  ChevronDown,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  Search,
+  X,
+} from 'lucide-react';
 import achouLocalLogoImg from '../assets/images/achou_local_logo_256.jpg';
+import { haversineDistanceKm } from '../data/cities';
 import {
   getGallery3dSceneUrl,
   type CityRecord,
   type SkylinePreset,
 } from '../services/achouLocalStore';
+import {
+  fetchAllBrazilMunicipalities,
+  normalizeIbgeSearch,
+  type IbgeMunicipality,
+} from '../services/ibge';
 import { isSafeImageUrl, sanitizeSvgMarkup } from '../utils/sanitizeSvg';
 
 export type ThemeMode = 'auto' | 'day' | 'night';
+
+const MAX_SEARCH_RESULTS = 8;
+const MAX_NEAREST_CITIES = 3;
+
+function formatCityDistance(distanceKm: number): string {
+  if (distanceKm < 1) {
+    return `${Math.max(100, Math.round((distanceKm * 1000) / 100) * 100)} m`;
+  }
+  if (distanceKm < 10) {
+    return `${distanceKm.toFixed(1).replace('.', ',')} km`;
+  }
+  return `${Math.round(distanceKm)} km`;
+}
+
+interface SearchEntry {
+  kind: 'implanted' | 'national';
+  key: string;
+  nome: string;
+  uf: string;
+  city?: CityRecord;
+  municipality?: IbgeMunicipality;
+  distanceKm?: number;
+}
 
 interface AchouLocalHeaderProps {
   activeCity: CityRecord;
   cities: CityRecord[];
   resolvedNeighborhood: string | null;
+  isCityInImplantation?: boolean;
+  userCoords?: [number, number] | null;
+  geoStatus?: 'idle' | 'locating' | 'ready' | 'denied';
+  resolvingCity?: boolean;
+  onRequestLocation?: (userInitiated: boolean) => void;
   onSelectCity: (slug: string) => void;
+  onSelectNationalCity?: (mun: IbgeMunicipality) => Promise<void> | void;
 }
 
 function resolveRelativeAssetUrl(url: string): string {
@@ -43,19 +85,21 @@ export function AchouLocalLogo() {
 
   return (
     <div className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-cyan-400/40 shadow-[0_8px_24px_rgba(2,6,23,0.65),0_0_16px_rgba(0,210,255,0.16)] min-w-0 max-w-full shrink-0">
-      <img
-        src={logoSrc}
-        alt="Achou Local"
-        width={40}
-        height={40}
-        onError={() => {
-          if (!triedFallbackRef.current) {
-            triedFallbackRef.current = true;
-            setLogoSrc(HEADER_LOGO_FALLBACK);
-          }
-        }}
-        className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover shrink-0 border border-cyan-400/35 shadow-[0_0_10px_rgba(0,210,255,0.3)]"
-      />
+      {logoSrc?.trim() ? (
+        <img
+          src={logoSrc.trim()}
+          alt="Achou Local"
+          width={40}
+          height={40}
+          onError={() => {
+            if (!triedFallbackRef.current) {
+              triedFallbackRef.current = true;
+              setLogoSrc(HEADER_LOGO_FALLBACK);
+            }
+          }}
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover shrink-0 border border-cyan-400/35 shadow-[0_0_10px_rgba(0,210,255,0.3)]"
+        />
+      ) : null}
 
       <div className="flex items-center gap-2 min-w-0">
         <span className="text-[19px] sm:text-[22px] font-extrabold tracking-tight leading-none whitespace-nowrap">
@@ -209,20 +253,66 @@ export function AchouLocalHeader({
   activeCity,
   cities,
   resolvedNeighborhood,
+  isCityInImplantation = false,
+  userCoords = null,
+  geoStatus = 'idle',
+  resolvingCity = false,
+  onRequestLocation,
   onSelectCity,
+  onSelectNationalCity,
 }: AchouLocalHeaderProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [nationalCities, setNationalCities] = useState<
+    Array<IbgeMunicipality & { normName: string; normFull: string }>
+  >([]);
+  const [loadingNational, setLoadingNational] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Carrega a base nacional completa em segundo plano com cache em localStorage
+  useEffect(() => {
+    let active = true;
+    const warm = () => {
+      setLoadingNational(true);
+      fetchAllBrazilMunicipalities()
+        .then((list) => {
+          if (!active || list.length === 0) return;
+          setNationalCities(
+            list.map((m) => {
+              const normName = normalizeIbgeSearch(m.nome);
+              return {
+                ...m,
+                normName,
+                normFull: `${normName} ${m.uf.toLowerCase()}`,
+              };
+            })
+          );
+        })
+        .finally(() => {
+          if (active) setLoadingNational(false);
+        });
+    };
+    warm();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
-    if (!dropdownOpen) return;
+    if (!dropdownOpen) {
+      setSearchQuery('');
+      return;
+    }
     const handleOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setDropdownOpen(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDropdownOpen(false);
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -231,6 +321,133 @@ export function AchouLocalHeader({
       document.removeEventListener('keydown', handleEsc);
     };
   }, [dropdownOpen]);
+
+  // Considera cidades implantadas/ativas no Achou Local
+  const implantedCities = useMemo(
+    () => cities.filter((cityItem) => cityItem.status === 'ativa'),
+    [cities]
+  );
+
+  const originCoords = useMemo<[number, number]>(
+    () => userCoords ?? [activeCity.latitude, activeCity.longitude],
+    [userCoords, activeCity.latitude, activeCity.longitude]
+  );
+
+  const nearestCities = useMemo(() => {
+    return implantedCities
+      .map((cityItem) => ({
+        city: cityItem,
+        distanceKm: haversineDistanceKm(
+          originCoords[0],
+          originCoords[1],
+          cityItem.latitude,
+          cityItem.longitude
+        ),
+      }))
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, MAX_NEAREST_CITIES);
+  }, [implantedCities, originCoords]);
+
+  const trimmedQuery = searchQuery.trim();
+  const normalizedQuery = normalizeIbgeSearch(trimmedQuery);
+  const canSearch = normalizedQuery.length >= 2;
+
+  const searchResults = useMemo<SearchEntry[]>(() => {
+    if (!canSearch) return [];
+
+    // 1. Cidades já implantadas no Achou Local primeiro (exibindo selo verde "Ativa")
+    const implantedPrefix: SearchEntry[] = [];
+    const implantedContains: SearchEntry[] = [];
+    const seenPairs = new Set<string>();
+    const seenIbgeIds = new Set<number>();
+
+    for (const cityItem of implantedCities) {
+      const nameNorm = normalizeIbgeSearch(cityItem.nome);
+      const ufNorm = cityItem.uf.toLowerCase();
+      const fullNorm = `${nameNorm} ${ufNorm}`;
+      const distanceKm = haversineDistanceKm(
+        originCoords[0],
+        originCoords[1],
+        cityItem.latitude,
+        cityItem.longitude
+      );
+
+      if (nameNorm.startsWith(normalizedQuery) || fullNorm.includes(normalizedQuery)) {
+        const entry: SearchEntry = {
+          kind: 'implanted',
+          key: `imp-${cityItem.slug}`,
+          nome: cityItem.nome,
+          uf: cityItem.uf,
+          city: cityItem,
+          distanceKm,
+        };
+        if (nameNorm.startsWith(normalizedQuery)) {
+          implantedPrefix.push(entry);
+        } else {
+          implantedContains.push(entry);
+        }
+        seenPairs.add(`${nameNorm}|${ufNorm}`);
+        if (cityItem.codigoIbge) seenIbgeIds.add(cityItem.codigoIbge);
+      }
+    }
+
+    implantedPrefix.sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+    implantedContains.sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+    const ordered: SearchEntry[] = [...implantedPrefix, ...implantedContains];
+
+    if (ordered.length >= MAX_SEARCH_RESULTS) {
+      return ordered.slice(0, MAX_SEARCH_RESULTS);
+    }
+
+    // 2. Demais municípios do Brasil (5.570 em cache local)
+    const remainingSlots = MAX_SEARCH_RESULTS - ordered.length;
+    const nationalPrefix: SearchEntry[] = [];
+    const nationalContains: SearchEntry[] = [];
+
+    for (const mun of nationalCities) {
+      if (seenIbgeIds.has(mun.id)) continue;
+      if (seenPairs.has(`${mun.normName}|${mun.uf.toLowerCase()}`)) continue;
+
+      if (mun.normName.startsWith(normalizedQuery)) {
+        nationalPrefix.push({
+          kind: 'national',
+          key: `br-${mun.id}`,
+          nome: mun.nome,
+          uf: mun.uf,
+          municipality: { id: mun.id, nome: mun.nome, uf: mun.uf },
+        });
+        if (nationalPrefix.length >= remainingSlots) break;
+      } else if (
+        nationalPrefix.length + nationalContains.length < remainingSlots * 2 &&
+        mun.normFull.includes(normalizedQuery)
+      ) {
+        nationalContains.push({
+          kind: 'national',
+          key: `br-${mun.id}`,
+          nome: mun.nome,
+          uf: mun.uf,
+          municipality: { id: mun.id, nome: mun.nome, uf: mun.uf },
+        });
+      }
+    }
+
+    return [...ordered, ...nationalPrefix, ...nationalContains].slice(
+      0,
+      MAX_SEARCH_RESULTS
+    );
+  }, [canSearch, implantedCities, nationalCities, normalizedQuery, originCoords]);
+
+  const handleSelectEntry = async (entry: SearchEntry) => {
+    setDropdownOpen(false);
+    setSearchQuery('');
+    if (entry.kind === 'implanted' && entry.city) {
+      onSelectCity(entry.city.slug);
+      return;
+    }
+    if (entry.municipality && onSelectNationalCity) {
+      await onSelectNationalCity(entry.municipality);
+    }
+  };
 
   const neighborhoodLabel = resolvedNeighborhood?.trim() || 'Centro';
   const showPhotoMode =
@@ -252,20 +469,20 @@ export function AchouLocalHeader({
           key={`${activeCity.slug}-${activeCity.headerMode}-${activeCity.gallery3dPreset ?? ''}-${activeCity.banner_cidade_url ?? ''}`}
           className="w-full h-full transition-opacity duration-500 ease-out"
         >
-          {showPhotoMode && activeCity.banner_cidade_url ? (
+          {showPhotoMode && activeCity.banner_cidade_url?.trim() ? (
             <img
               src={resolveRelativeAssetUrl(activeCity.banner_cidade_url)}
               alt=""
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center"
             />
-          ) : (
+          ) : resolveRelativeAssetUrl(officialBannerUrl) ? (
             <img
               src={resolveRelativeAssetUrl(officialBannerUrl)}
               alt=""
               className="w-full h-full object-cover object-center"
             />
-          )}
+          ) : null}
         </div>
 
         {/* Leve degradê escuro superior + suavização à esquerda para leitura perfeita sobre a arte */}
@@ -298,16 +515,37 @@ export function AchouLocalHeader({
               onClick={() => setDropdownOpen((prev) => !prev)}
               aria-expanded={dropdownOpen}
               aria-haspopup="listbox"
-              aria-label={`Localização atual: ${neighborhoodLabel}, ${activeCity.nome} – ${activeCity.uf}. Clique para trocar de cidade.`}
+              aria-label={
+                isCityInImplantation
+                  ? `${activeCity.nome} – ${activeCity.uf} • Em implantação. Clique para trocar de cidade.`
+                  : `Localização atual: ${neighborhoodLabel}, ${activeCity.nome} – ${activeCity.uf}. Clique para trocar de cidade.`
+              }
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B1322]/78 hover:bg-[#11203A]/90 backdrop-blur-md border border-cyan-400/40 hover:border-[#00D2FF]/75 text-[11px] sm:text-xs font-semibold text-slate-100 shadow-md transition-colors cursor-pointer max-w-full"
             >
-              <MapPin className="w-3 h-3 text-[#10B981] shrink-0" />
+              <MapPin
+                className={[
+                  'w-3 h-3 shrink-0',
+                  isCityInImplantation ? 'text-amber-400' : 'text-[#10B981]',
+                ].join(' ')}
+              />
               <span className="truncate">
-                <span className="text-cyan-200">{neighborhoodLabel}</span>
-                <span className="mx-1 text-slate-300/80">•</span>
-                <span className="text-white">
-                  {activeCity.nome} – {activeCity.uf}
-                </span>
+                {isCityInImplantation ? (
+                  <>
+                    <span className="text-white">
+                      {activeCity.nome} – {activeCity.uf}
+                    </span>
+                    <span className="mx-1 text-slate-300/80">•</span>
+                    <span className="text-amber-300 font-bold">Em implantação</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-cyan-200">{neighborhoodLabel}</span>
+                    <span className="mx-1 text-slate-300/80">•</span>
+                    <span className="text-white">
+                      {activeCity.nome} – {activeCity.uf}
+                    </span>
+                  </>
+                )}
               </span>
               <ChevronDown
                 className={[
@@ -319,59 +557,172 @@ export function AchouLocalHeader({
 
             {dropdownOpen && (
               <div
-                role="listbox"
+                role="dialog"
                 aria-label="Trocar cidade"
-                className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] rounded-xl bg-[#0F172A] border border-cyan-400/35 shadow-2xl shadow-slate-950/90 py-1.5 z-[600]"
+                className="absolute left-0 top-full mt-1.5 w-[292px] sm:w-[324px] max-w-[calc(100vw-24px)] rounded-xl bg-[#0F172A] border border-cyan-400/35 shadow-2xl shadow-slate-950/90 p-2.5 z-[600] space-y-2.5"
               >
-                <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Cidades no Achou Local
-                </p>
-                {cities.map((cityItem) => {
-                  const isActive = cityItem.slug === activeCity.slug;
-                  return (
+                {/* (a) Botão de GPS */}
+                {onRequestLocation && (
+                  <button
+                    type="button"
+                    disabled={geoStatus === 'locating'}
+                    onClick={() => {
+                      onRequestLocation(true);
+                      setDropdownOpen(false);
+                    }}
+                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-xs font-bold text-cyan-200 hover:text-white inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {geoStatus === 'locating' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <LocateFixed className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" />
+                    )}
+                    <span>Usar minha localização atual (GPS)</span>
+                  </button>
+                )}
+
+                {/* (b) Busca nacional em tempo real (a partir de 2 letras, até 8 resultados) */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (canSearch && searchResults.length > 0) {
+                      void handleSelectEntry(searchResults[0]);
+                    }
+                  }}
+                  className="relative"
+                >
+                  <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar cidade..."
+                    aria-label="Buscar cidade"
+                    className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 pl-8 pr-8 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                  {(loadingNational && canSearch) || resolvingCity ? (
+                    <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  ) : searchQuery ? (
                     <button
-                      key={cityItem.slug}
                       type="button"
-                      role="option"
-                      aria-selected={isActive}
                       onClick={() => {
-                        onSelectCity(cityItem.slug);
-                        setDropdownOpen(false);
+                        setSearchQuery('');
+                        searchInputRef.current?.focus();
                       }}
-                      className={[
-                        'w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer',
-                        isActive
-                          ? 'bg-cyan-500/15 text-[#00D2FF] font-bold'
-                          : 'text-slate-200 hover:bg-slate-800/80',
-                      ].join(' ')}
+                      aria-label="Limpar busca"
+                      className="p-1 text-slate-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-2 truncate">
-                        <span
-                          className={[
-                            'w-2 h-2 rounded-full shrink-0',
-                            isActive
-                              ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
-                              : cityItem.status === 'em_implantacao'
-                                ? 'bg-amber-400'
-                                : 'bg-slate-500',
-                          ].join(' ')}
-                        />
-                        <span className="truncate">
-                          {cityItem.nome} – {cityItem.uf}
-                        </span>
-                      </span>
-                      {cityItem.status === 'em_implantacao' ? (
-                        <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30 whitespace-nowrap shrink-0">
-                          Em breve
-                        </span>
-                      ) : isActive ? (
-                        <span className="text-[10px] font-bold text-[#10B981] shrink-0">
-                          Ativa
-                        </span>
-                      ) : null}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  );
-                })}
+                  ) : null}
+                </form>
+
+                {canSearch ? (
+                  searchResults.length > 0 ? (
+                    <div className="space-y-0.5" role="listbox" aria-label="Cidades encontradas">
+                      <p className="px-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Resultados ({searchResults.length})
+                      </p>
+                      {searchResults.map((entry) => {
+                        const isImplanted = entry.kind === 'implanted';
+                        const isActive = isImplanted && entry.city?.slug === activeCity.slug;
+                        return (
+                          <button
+                            key={entry.key}
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            disabled={resolvingCity}
+                            onClick={() => {
+                              void handleSelectEntry(entry);
+                            }}
+                            className={[
+                              'w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer disabled:opacity-50',
+                              isActive
+                                ? 'bg-cyan-500/15 text-[#00D2FF] font-bold'
+                                : 'text-slate-200 hover:bg-slate-800/80',
+                            ].join(' ')}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <span
+                                className={[
+                                  'w-2 h-2 rounded-full shrink-0',
+                                  isImplanted
+                                    ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                    : 'bg-amber-400/80',
+                                ].join(' ')}
+                              />
+                              <span className="truncate">
+                                {entry.nome} – {entry.uf}
+                              </span>
+                            </span>
+                            {isImplanted ? (
+                              <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shrink-0">
+                                Ativa
+                              </span>
+                            ) : (
+                              <span className="text-[9.5px] font-semibold text-amber-300/90 shrink-0">
+                                Em breve
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="px-2 py-2.5 text-center text-xs text-slate-400">
+                      {loadingNational
+                        ? 'Carregando cidades do Brasil...'
+                        : 'Nenhuma cidade encontrada para essa busca.'}
+                    </p>
+                  )
+                ) : (
+                  /* (c) Até 3 cidades implantadas mais próximas por distância */
+                  <div className="space-y-0.5" role="listbox" aria-label="Cidades próximas">
+                    <p className="px-1.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Cidades próximas
+                    </p>
+                    {nearestCities.map(({ city: cityItem, distanceKm }) => {
+                      const isActive = cityItem.slug === activeCity.slug;
+                      return (
+                        <button
+                          key={cityItem.slug}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            onSelectCity(cityItem.slug);
+                            setDropdownOpen(false);
+                          }}
+                          className={[
+                            'w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer',
+                            isActive
+                              ? 'bg-cyan-500/15 text-[#00D2FF] font-bold'
+                              : 'text-slate-200 hover:bg-slate-800/80',
+                          ].join(' ')}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <span
+                              className={[
+                                'w-2 h-2 rounded-full shrink-0',
+                                isActive
+                                  ? 'bg-[#10B981] shadow-[0_0_6px_#10B981]'
+                                  : 'bg-slate-500',
+                              ].join(' ')}
+                            />
+                            <span className="truncate">
+                              {cityItem.nome} – {cityItem.uf}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                            {isActive ? 'Atual' : formatCityDistance(distanceKm)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>

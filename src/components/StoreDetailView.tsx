@@ -74,13 +74,21 @@ export function StoreDetailView({
             .filter(Boolean)
         )
       ).slice(0, 5)
-    : [store.interiorPhoto].filter(Boolean);
+    : [typeof store.interiorPhoto === 'string' ? store.interiorPhoto.trim() : ''].filter(Boolean);
 
-  const flyer = isMaster && store.flyer && store.flyer.pages.length > 0 ? store.flyer : null;
+  const flyer =
+    isMaster &&
+    store.flyer &&
+    store.flyer.pages.length > 0 &&
+    store.flyer.pages.some((p) => Boolean(p.imageUrl?.trim()))
+      ? { ...store.flyer, pages: store.flyer.pages.filter((p) => Boolean(p.imageUrl?.trim())) }
+      : null;
   const quickVideo =
-    isMaster && store.quickVideo && store.quickVideo.videoUrl ? store.quickVideo : null;
+    isMaster && store.quickVideo && store.quickVideo.videoUrl?.trim() ? store.quickVideo : null;
   const socialFeed =
-    isMaster && store.socialFeed && store.socialFeed.length > 0 ? store.socialFeed : null;
+    isMaster && store.socialFeed && store.socialFeed.length > 0
+      ? store.socialFeed.filter((post) => Boolean(post.imageUrl?.trim()))
+      : null;
 
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
@@ -343,12 +351,17 @@ export function StoreDetailView({
               ].join(' ')}
             />
           ))
-        ) : (
+        ) : store.interiorPhoto?.trim() ? (
           <img
-            src={store.interiorPhoto}
+            src={store.interiorPhoto.trim()}
             alt={`Interior de ${store.name}`}
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
+          />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-cyan-950"
           />
         )}
 
@@ -408,9 +421,9 @@ export function StoreDetailView({
               </div>
 
               <div className="flex items-center gap-3.5 mt-2.5">
-                {store.logoUrl && (
+                {store.logoUrl?.trim() && (
                   <img
-                    src={store.logoUrl}
+                    src={store.logoUrl.trim()}
                     alt={`Logo de ${store.name}`}
                     referrerPolicy="no-referrer"
                     className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover bg-slate-900 border border-white/40 shadow-lg shrink-0"
@@ -592,8 +605,8 @@ export function StoreDetailView({
               <div className="relative w-full max-w-[280px] aspect-[9/16] rounded-2xl overflow-hidden bg-black border border-white/15 shrink-0">
                 {videoStarted ? (
                   <video
-                    src={quickVideo.videoUrl}
-                    poster={quickVideo.posterUrl}
+                    src={quickVideo.videoUrl.trim()}
+                    poster={quickVideo.posterUrl?.trim() || undefined}
                     preload="none"
                     controls
                     playsInline
@@ -607,12 +620,16 @@ export function StoreDetailView({
                     aria-label={`Reproduzir vídeo ${quickVideo.title}`}
                     className="group relative w-full h-full cursor-pointer text-left"
                   >
-                    <img
-                      src={quickVideo.posterUrl}
-                      alt={quickVideo.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
+                    {quickVideo.posterUrl?.trim() ? (
+                      <img
+                        src={quickVideo.posterUrl.trim()}
+                        alt={quickVideo.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-slate-900" />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/30" />
                     <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 border border-white/20 text-[10.5px] font-bold text-amber-300 font-mono">
                       {quickVideo.durationLabel}
@@ -1001,12 +1018,14 @@ export function StoreDetailView({
                   className="group rounded-2xl overflow-hidden bg-white border border-stone-200 shadow-sm text-left transition-transform hover:-translate-y-0.5 cursor-pointer"
                 >
                   <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100">
-                    <img
-                      src={photo.url}
-                      alt={photo.caption}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
+                    {photo.url?.trim() ? (
+                      <img
+                        src={photo.url.trim()}
+                        alt={photo.caption}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : null}
                   </div>
                   <div className="p-3.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
@@ -1151,12 +1170,18 @@ export function StoreDetailView({
 
           <figure className="rounded-2xl overflow-hidden bg-white border border-stone-200 shadow-sm">
             <div className="aspect-[16/10] sm:aspect-[16/9] w-full bg-stone-100 overflow-hidden">
-              <img
-                src={store.facadePhoto}
-                alt={`Fachada vista da rua de ${store.name}`}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
+              {store.facadePhoto?.trim() ? (
+                <img
+                  src={store.facadePhoto.trim()}
+                  alt={`Fachada vista da rua de ${store.name}`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-slate-200 flex items-center justify-center text-xs text-slate-500 font-semibold">
+                  Sem foto de fachada cadastrada
+                </div>
+              )}
             </div>
             <figcaption className="px-5 py-4 text-sm text-stone-600 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100">
               <span>{store.facadeCaption}</span>
@@ -1189,12 +1214,14 @@ export function StoreDetailView({
             >
               <X className="w-5 h-5" />
             </button>
-            <img
-              src={lightboxPhoto.url}
-              alt={lightboxPhoto.caption}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-[75vh] object-contain bg-black"
-            />
+            {lightboxPhoto.url?.trim() ? (
+              <img
+                src={lightboxPhoto.url.trim()}
+                alt={lightboxPhoto.caption}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[75vh] object-contain bg-black"
+              />
+            ) : null}
             <div className="px-5 py-3.5 text-sm text-slate-200 border-t border-white/10">
               <span className="font-bold text-amber-400 mr-2">{lightboxPhoto.label}</span>
               <span>{lightboxPhoto.caption}</span>
