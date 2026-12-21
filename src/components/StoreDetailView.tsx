@@ -44,6 +44,7 @@ interface StoreDetailViewProps {
   store: StoreItem;
   instagramUrl?: string | null;
   initialFocus?: 'encarte' | 'video' | null;
+  isDutyToday?: boolean;
   onBack: () => void;
 }
 
@@ -51,6 +52,7 @@ export function StoreDetailView({
   store,
   instagramUrl,
   initialFocus = null,
+  isDutyToday = false,
   onBack,
 }: StoreDetailViewProps) {
   const isOpen = isStoreOpenNow(store);
@@ -291,6 +293,12 @@ export function StoreDetailView({
           </nav>
 
           <div className="flex items-center gap-2 text-xs font-semibold whitespace-nowrap shrink-0">
+            {isDutyToday && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold tracking-wide uppercase shadow-[0_0_12px_rgba(244,63,94,0.45)]">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                <span>PLANTÃO HOJE</span>
+              </span>
+            )}
             <span className="text-slate-400 hidden lg:inline">{store.category}</span>
             <span aria-hidden="true" className="text-slate-600 hidden lg:inline">·</span>
             <span className={isOpen ? 'text-emerald-400 hidden sm:inline' : 'text-slate-400 hidden sm:inline'}>
@@ -386,9 +394,17 @@ export function StoreDetailView({
         <div className="absolute inset-x-0 bottom-0 z-10 max-w-5xl mx-auto px-4 sm:px-8 pb-7 sm:pb-9">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="max-w-xl">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-400 text-stone-950 text-xs font-bold tracking-wide uppercase shadow-sm">
-                <Tag className="w-3.5 h-3.5" />
-                <span>{store.deal.badge}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {isDutyToday && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-500 text-white text-xs font-extrabold tracking-wide uppercase shadow-lg shadow-rose-950/60">
+                    <span aria-hidden="true" className="w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
+                    <span>PLANTÃO HOJE</span>
+                  </span>
+                )}
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-400 text-stone-950 text-xs font-bold tracking-wide uppercase shadow-sm">
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>{store.deal.badge}</span>
+                </div>
               </div>
 
               <div className="flex items-center gap-3.5 mt-2.5">
@@ -431,6 +447,19 @@ export function StoreDetailView({
 
       {/* Main organized store sections */}
       <main className="max-w-5xl mx-auto px-4 sm:px-8 mt-8 space-y-12">
+        {isDutyToday && (
+          <div className="rounded-2xl bg-rose-500/10 border border-rose-400/50 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-500 text-white text-[11px] font-extrabold uppercase tracking-wide shrink-0">
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                <span>PLANTÃO HOJE</span>
+              </span>
+              <p className="text-xs sm:text-sm font-semibold text-rose-950">
+                Esta farmácia está na escala de plantão de hoje em {cityLabel}.
+              </p>
+            </div>
+          </div>
+        )}
         {audioSupported && (
           <div className="rounded-2xl bg-white border border-slate-200 px-5 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">

@@ -17,18 +17,43 @@ interface AchouLocalHeaderProps {
   onSelectCity: (slug: string) => void;
 }
 
+function resolveRelativeAssetUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return trimmed;
+  if (/^(https?:|data:|blob:|\.\/|\.\.\/)/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) {
+    const base = import.meta.env.BASE_URL || './';
+    const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+    return `${normalizedBase}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
+const HEADER_LOGO_FALLBACK = resolveRelativeAssetUrl('/pwa-192x192.png');
+
 /**
  * Marca oficial "Achou Local" em badge translúcido com ícone logo_2.jpeg,
  * tipografia ciano (#00D2FF) / esmeralda (#10B981) e selo pulsante "● AO VIVO".
  */
 export function AchouLocalLogo() {
+  const [logoSrc, setLogoSrc] = useState<string>(() =>
+    resolveRelativeAssetUrl(achouLocalLogoImg)
+  );
+  const triedFallbackRef = useRef(false);
+
   return (
     <div className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-cyan-400/40 shadow-[0_8px_24px_rgba(2,6,23,0.65),0_0_16px_rgba(0,210,255,0.16)] min-w-0 max-w-full shrink-0">
       <img
-        src={achouLocalLogoImg}
+        src={logoSrc}
         alt="Achou Local"
         width={40}
         height={40}
+        onError={() => {
+          if (!triedFallbackRef.current) {
+            triedFallbackRef.current = true;
+            setLogoSrc(HEADER_LOGO_FALLBACK);
+          }
+        }}
         className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover shrink-0 border border-cyan-400/35 shadow-[0_0_10px_rgba(0,210,255,0.3)]"
       />
 
@@ -228,14 +253,14 @@ export function AchouLocalHeader({
         >
           {showPhotoMode && activeCity.banner_cidade_url ? (
             <img
-              src={activeCity.banner_cidade_url}
+              src={resolveRelativeAssetUrl(activeCity.banner_cidade_url)}
               alt=""
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center"
             />
           ) : showGallery3dMode && gallery3dUrl ? (
             <img
-              src={gallery3dUrl}
+              src={resolveRelativeAssetUrl(gallery3dUrl)}
               alt=""
               className="w-full h-full object-cover object-center"
             />

@@ -118,7 +118,7 @@ export function isSafeImageUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/')) return true;
+  if (trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) return true;
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);

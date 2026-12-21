@@ -45,9 +45,17 @@ const PHARMACY_META: Record<
   FarmaBella: { displayName: 'FarmaBella', storeId: null },
 };
 
+export const DUTY_BADGE_LABEL = 'PLANTÃO HOJE';
+
 type DutyRange = readonly [startIso: string, endIso: string, key: PharmacyDutyKey];
 
 const DUTY_RANGES_2027: readonly DutyRange[] = [
+  // Dezembro 2026 (projeção exata do ciclo contínuo de 8 farmácias confirmado em 2027)
+  ['2026-12-05', '2026-12-06', 'SantaCruz'],
+  ['2026-12-12', '2026-12-13', 'Portuense'],
+  ['2026-12-19', '2026-12-20', 'Vitoria'],
+  ['2026-12-25', '2026-12-27', 'FarmaBella'],
+
   // Janeiro 2027
   ['2027-01-01', '2027-01-03', 'DutraFarma'],
   ['2027-01-09', '2027-01-10', 'FarmaCenter'],

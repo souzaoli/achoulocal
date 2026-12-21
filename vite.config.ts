@@ -2,12 +2,12 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
-import { VitePWA } from 'vite-plugin-pwa';
+import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
-    base: '/',
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -22,16 +22,16 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/',
-          name: 'Achou Local - Guia Comercial no Mapa',
+          id: './',
+          name: 'Achou Local — Guia Comercial no Mapa',
           short_name: 'Achou Local',
           description:
             'Encontre comércios, serviços e ofertas abertas agora perto de você no mapa interativo ao vivo.',
-          theme_color: '#001322',
-          background_color: '#001322',
+          theme_color: '#0B1322',
+          background_color: '#0B1322',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           icons: [
             {
               src: './pwa-192x192.png',
@@ -61,7 +61,7 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/src/assets so root-relative URLs like
+      // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." still resolve in production builds. Do not remove.
       {
         name: 'copy-unbundled-src-assets',
@@ -74,7 +74,7 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
         },
       },

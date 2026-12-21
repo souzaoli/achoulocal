@@ -165,11 +165,6 @@ export default function App() {
     [publicStores, activeCity.slug]
   );
 
-  const openCityStoresCount = useMemo(
-    () => cityStores.filter((store) => isStoreOpenNow(store)).length,
-    [cityStores]
-  );
-
   const filteredStores = useMemo(() => {
     return cityStores.filter((store) => {
       if (selectedCategory !== 'Todas' && store.category !== selectedCategory) {
@@ -423,6 +418,7 @@ export default function App() {
     setOnlyOpenNow(false);
     setActiveStoreId(null);
     setSelectedStoreId(storeId);
+    setDrawerExpanded(false);
   }
 
   const handleCloseAdmin = () => {
@@ -442,6 +438,11 @@ export default function App() {
             storeInstagramMap[activeStore.id]
           )}
           initialFocus={storeInitialFocus}
+          isDutyToday={Boolean(
+            activeCityDuty?.storeId &&
+              activeStore.city_slug === 'astolfo-dutra-mg' &&
+              activeStore.id === activeCityDuty.storeId
+          )}
           onBack={() => {
             setActiveStoreId(null);
             setStoreInitialFocus(null);
@@ -607,7 +608,11 @@ export default function App() {
               handleSelectCity(matched.slug, true);
             }
           }
-          setResolvedNeighborhood(neighborhood ?? null);
+          const nextNeighborhood = neighborhood ?? null;
+          if (nextNeighborhood !== resolvedNeighborhood) {
+            setDrawerExpanded(false);
+          }
+          setResolvedNeighborhood(nextNeighborhood);
         }}
         isDayOverride={isDayOverride}
         themeMode={themeMode}
@@ -618,10 +623,13 @@ export default function App() {
       {/* Gaveta Inferior Recolhível + Botão "Anunciar ↗" */}
       <StoreDrawer
         stores={filteredStores}
-        openCount={openCityStoresCount}
         storeAuthMap={storeAuthMap}
         selectedStoreId={selectedStoreId}
         expanded={drawerExpanded}
+        gpsActive={geoStatus === 'ready' && userCoords !== null}
+        userCoords={userCoords}
+        locationLabel={resolvedNeighborhood?.trim() || activeCity.nome}
+        dutyStoreId={activeCityDuty?.storeId ?? null}
         onToggleExpanded={() => setDrawerExpanded((prev) => !prev)}
         onOpenPlans={() => setPlansModalOpen(true)}
         onFocusStore={(store) => {
