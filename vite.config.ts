@@ -7,7 +7,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
-    base: '/achoulocal/',
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -22,7 +22,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/achoulocal/',
+          id: '/',
           name: 'Achou Local - Guia Comercial no Mapa',
           short_name: 'Achou Local',
           description:
@@ -30,8 +30,8 @@ export default defineConfig(() => {
           theme_color: '#001322',
           background_color: '#001322',
           display: 'standalone',
-          start_url: '/achoulocal/',
-          scope: '/achoulocal/',
+          start_url: '/',
+          scope: '/',
           icons: [
             {
               src: './pwa-192x192.png',
