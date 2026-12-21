@@ -48,6 +48,7 @@ import {
   type CityConfig,
 } from '../data/cities';
 import { LIT_STREETS_ASTOLFO_DUTRA } from '../data/litStreets';
+import { isUnregisteredDutyPharmacy } from '../data/pharmacyDuty2027';
 import {
   buildWhatsAppLink,
   hasDirectWhatsApp,
@@ -86,6 +87,7 @@ interface AstolfoMapProps {
   onEnterStore: (store: StoreItem) => void;
   onPopoverOpenChange?: (isOpen: boolean) => void;
   onResolvedLocation?: (info: { neighborhood: string | null; cityName?: string | null }) => void;
+  dutyStoreId?: string | null;
   isDayOverride?: boolean | null;
   themeMode?: ThemeMode;
   onCycleTheme?: () => void;
@@ -321,6 +323,7 @@ interface StoreLetreiroMarkerProps {
   isPopoverOpen: boolean;
   isAuthorized: boolean;
   isDimmed: boolean;
+  isDutyToday: boolean;
   onSelect: () => void;
   onClose: () => void;
   onEnterStore: (store: StoreItem) => void;
@@ -347,21 +350,26 @@ function StoreLetreiroMarker({
   isPopoverOpen,
   isAuthorized,
   isDimmed,
+  isDutyToday,
   onSelect,
   onClose,
   onEnterStore,
 }: StoreLetreiroMarkerProps) {
   const [markerRef, marker] = useAdvancedMarkerRef();
-  const isOpen = isStoreOpenNow(store);
-  const hasWhatsApp = hasDirectWhatsApp(store);
+  const isUnregisteredDuty = isUnregisteredDutyPharmacy(store);
+  // Farmácia escalada no plantão de hoje permanece aberta 24h (inclusive de madrugada)
+  const isOpen = isDutyToday ? true : isStoreOpenNow(store);
+  const hasWhatsApp = !isUnregisteredDuty && hasDirectWhatsApp(store);
   const whatsappUrl = buildWhatsAppLink(store);
   const shortAddress = summarizeAddress(store.address);
   const pinFont: PinFontFamily = store.pin_fonte ?? 'sans';
   const isHighlighted = isSelected || isPopoverOpen;
   const plan = store.plan ?? store.planTier ?? 'basico';
-  const isBrandTier = plan === 'destaque' || plan === 'master';
-  const isMaster = plan === 'master';
-  const brandColor = store.brandColor ?? store.pin_cor_borda ?? '#3B82F6';
+  const isBrandTier = !isUnregisteredDuty && (plan === 'destaque' || plan === 'master');
+  const isMaster = !isUnregisteredDuty && plan === 'master';
+  const brandColor = isDutyToday
+    ? '#F43F5E'
+    : (store.brandColor ?? store.pin_cor_borda ?? '#3B82F6');
   const campaignTag =
     store.campaignTag !== undefined
       ? store.campaignTag
@@ -373,33 +381,42 @@ function StoreLetreiroMarker({
     (store.campaignType && CAMPAIGN_MAP_TAG_CLASS[store.campaignType]) ||
     'bg-amber-400 text-slate-950 border-amber-200/80';
 
-  const cardStyle: CSSProperties = isBrandTier
+  const cardStyle: CSSProperties = isDutyToday
     ? {
-        backgroundColor: 'rgba(11, 17, 32, 0.9)',
-        borderColor: brandColor,
-        borderWidth: isMaster ? '2px' : '1.5px',
+        backgroundColor: 'rgba(15, 23, 42, 0.96)',
+        borderColor: '#FB7185',
+        borderWidth: '2px',
         borderStyle: 'solid',
-        boxShadow: isMaster
-          ? `0 0 18px ${hexToRgba(brandColor, 0.62)}, 0 6px 14px rgba(2, 6, 23, 0.65)`
-          : `0 0 11px ${hexToRgba(brandColor, 0.42)}, 0 4px 12px rgba(2, 6, 23, 0.55)`,
+        boxShadow: '0 0 18px rgba(244, 63, 94, 0.58), 0 6px 14px rgba(2, 6, 23, 0.65)',
         color: '#FFFFFF',
       }
-    : {
-        backgroundColor: 'rgba(15, 23, 42, 0.92)',
-        borderColor: 'rgba(255, 255, 255, 0.2)',
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        boxShadow: '0 4px 12px rgba(2, 6, 23, 0.5)',
-        color: '#F8FAFC',
-      };
+    : isBrandTier
+      ? {
+          backgroundColor: 'rgba(11, 17, 32, 0.9)',
+          borderColor: brandColor,
+          borderWidth: isMaster ? '2px' : '1.5px',
+          borderStyle: 'solid',
+          boxShadow: isMaster
+            ? `0 0 18px ${hexToRgba(brandColor, 0.62)}, 0 6px 14px rgba(2, 6, 23, 0.65)`
+            : `0 0 11px ${hexToRgba(brandColor, 0.42)}, 0 4px 12px rgba(2, 6, 23, 0.55)`,
+          color: '#FFFFFF',
+        }
+      : {
+          backgroundColor: 'rgba(15, 23, 42, 0.92)',
+          borderColor: 'rgba(255, 255, 255, 0.2)',
+          borderWidth: '1px',
+          borderStyle: 'solid',
+          boxShadow: '0 4px 12px rgba(2, 6, 23, 0.5)',
+          color: '#F8FAFC',
+        };
 
   const pointerStyle: CSSProperties = {
-    backgroundColor: isBrandTier ? 'rgba(11, 17, 32, 0.94)' : 'rgba(15, 23, 42, 0.94)',
-    borderRight: `${isMaster ? '2px' : '1.5px'} solid ${
-      isBrandTier ? brandColor : 'rgba(255, 255, 255, 0.22)'
+    backgroundColor: isBrandTier || isDutyToday ? 'rgba(11, 17, 32, 0.94)' : 'rgba(15, 23, 42, 0.94)',
+    borderRight: `${isMaster || isDutyToday ? '2px' : '1.5px'} solid ${
+      isDutyToday ? '#FB7185' : isBrandTier ? brandColor : 'rgba(255, 255, 255, 0.22)'
     }`,
-    borderBottom: `${isMaster ? '2px' : '1.5px'} solid ${
-      isBrandTier ? brandColor : 'rgba(255, 255, 255, 0.22)'
+    borderBottom: `${isMaster || isDutyToday ? '2px' : '1.5px'} solid ${
+      isDutyToday ? '#FB7185' : isBrandTier ? brandColor : 'rgba(255, 255, 255, 0.22)'
     }`,
   };
 
@@ -413,17 +430,19 @@ function StoreLetreiroMarker({
             ? 600
             : isSelected
               ? 500
-              : isDimmed
-                ? 60
-                : isMaster && isOpen
-                  ? 340
-                  : isBrandTier && isOpen
-                    ? 270
-                    : isOpen
-                      ? 200
-                      : 110
+              : isDutyToday
+                ? 420
+                : isDimmed
+                  ? 60
+                  : isMaster && isOpen
+                    ? 340
+                    : isBrandTier && isOpen
+                      ? 270
+                      : isOpen
+                        ? 200
+                        : 110
         }
-        title={`${store.name} · ${isOpen ? 'Aberto agora' : 'Fechado'}`}
+        title={`${store.name} · ${isDutyToday ? 'PLANTÃO HOJE · 24h' : isOpen ? 'Aberto agora' : 'Fechado'}`}
         onClick={onSelect}
       >
         <div
@@ -431,21 +450,29 @@ function StoreLetreiroMarker({
             'rv-letreiro-wrapper relative flex flex-col items-center cursor-pointer select-none transition-opacity duration-200',
             isOpen ? 'is-open' : 'is-closed',
             isHighlighted ? 'is-selected' : '',
-            isBrandTier && !isDimmed ? 'is-subscriber' : '',
-            isDimmed ? 'opacity-30 grayscale-[55%] scale-95' : 'opacity-100',
+            (isBrandTier || isDutyToday) && !isDimmed ? 'is-subscriber' : '',
+            isDimmed && !isDutyToday ? 'opacity-30 grayscale-[55%] scale-95' : 'opacity-100',
           ]
             .filter(Boolean)
             .join(' ')}
         >
-          {campaignTag && !isDimmed && (
-            <span
-              className={[
-                'mb-0.5 px-1.5 py-[1px] rounded text-[8px] font-extrabold uppercase tracking-wider border shadow-sm leading-tight whitespace-nowrap',
-                campaignTagStyle,
-              ].join(' ')}
-            >
-              {campaignTag}
+          {isDutyToday ? (
+            <span className="mb-0.5 inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-rose-500 text-white border border-rose-200/80 text-[8px] font-extrabold uppercase tracking-wider shadow-md leading-tight whitespace-nowrap">
+              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+              <span>PLANTÃO HOJE</span>
             </span>
+          ) : (
+            campaignTag &&
+            !isDimmed && (
+              <span
+                className={[
+                  'mb-0.5 px-1.5 py-[1px] rounded text-[8px] font-extrabold uppercase tracking-wider border shadow-sm leading-tight whitespace-nowrap',
+                  campaignTagStyle,
+                ].join(' ')}
+              >
+                {campaignTag}
+              </span>
+            )
           )}
 
           <div
@@ -554,9 +581,18 @@ function StoreLetreiroMarker({
                         : 'w-1.5 h-1.5 rounded-full bg-red-500'
                     }
                   />
-                  {isOpen ? 'Aberto' : 'Fechado'}
+                  {isDutyToday ? 'Plantão 24h' : isOpen ? 'Aberto' : 'Fechado'}
                 </span>
               </div>
+
+              {isDutyToday && (
+                <div className="mt-1.5">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500 text-white text-[10px] font-extrabold tracking-wide uppercase shadow-sm">
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" />
+                    <span>PLANTÃO HOJE</span>
+                  </span>
+                </div>
+              )}
 
               <h3 className="mt-1 text-sm font-bold text-white leading-tight pr-8 line-clamp-2">
                 {store.name}
@@ -571,47 +607,51 @@ function StoreLetreiroMarker({
 
               <p className="mt-1 text-[11px] text-slate-400 flex items-center gap-1.5 leading-snug">
                 <Clock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                <span className="truncate">{store.hoursText}</span>
+                <span className="truncate">
+                  {isDutyToday ? 'Aberto 24h · Escala oficial de plantão' : store.hoursText}
+                </span>
               </p>
             </div>
 
-            {/* Botões de ação sempre visíveis e fixos na base do balão */}
-            <div className="shrink-0 px-3 py-2.5 bg-[#0B1220] border-t border-white/10 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onEnterStore(store)}
-                className={[
-                  'flex-1 min-w-0 min-h-[36px] px-2.5 rounded-xl text-xs font-bold tracking-wide inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer',
-                  isAuthorized
-                    ? 'bg-[#1D4ED8] hover:bg-blue-600 text-white'
-                    : 'bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-300',
-                ].join(' ')}
-              >
-                {isAuthorized ? (
-                  <>
-                    <span>ENTRAR</span>
-                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>Ativar Vitrine</span>
-                  </>
-                )}
-              </button>
-
-              {isAuthorized && hasWhatsApp && whatsappUrl && (
-                <a
-                  href={whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[36px] px-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0"
+            {/* Botões de ação apenas para drogarias/lojas cadastradas (não exibe telefone/WhatsApp/vitrine para não cadastradas) */}
+            {!isUnregisteredDuty && (
+              <div className="shrink-0 px-3 py-2.5 bg-[#0B1220] border-t border-white/10 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onEnterStore(store)}
+                  className={[
+                    'flex-1 min-w-0 min-h-[36px] px-2.5 rounded-xl text-xs font-bold tracking-wide inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer',
+                    isAuthorized
+                      ? 'bg-[#1D4ED8] hover:bg-blue-600 text-white'
+                      : 'bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-300',
+                  ].join(' ')}
                 >
-                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>WhatsApp</span>
-                </a>
-              )}
-            </div>
+                  {isAuthorized ? (
+                    <>
+                      <span>ENTRAR</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ativar Vitrine</span>
+                    </>
+                  )}
+                </button>
+
+                {isAuthorized && hasWhatsApp && whatsappUrl && (
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-2.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>WhatsApp</span>
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </InfoWindow>
       )}
@@ -771,10 +811,12 @@ function ReverseGeocoderSync({
                 (c) =>
                   c.types.includes('sublocality_level_1') ||
                   c.types.includes('sublocality') ||
-                  c.types.includes('neighborhood')
+                  c.types.includes('neighborhood') ||
+                  c.types.includes('sublocality_level_2')
               );
               if (neighComp?.long_name) {
-                neighborhood = neighComp.long_name;
+                const cleaned = neighComp.long_name.replace(/^bairro\s+/i, '').trim();
+                if (cleaned) neighborhood = cleaned;
               }
             }
 
@@ -1086,6 +1128,7 @@ export function AstolfoMap({
   onEnterStore,
   onPopoverOpenChange,
   onResolvedLocation,
+  dutyStoreId = null,
   isDayOverride = null,
   themeMode = 'auto',
   onCycleTheme,
@@ -1337,6 +1380,7 @@ export function AstolfoMap({
                         isDimmed={
                           activeFilterIds !== null && !activeFilterIds.has(store.id)
                         }
+                        isDutyToday={Boolean(dutyStoreId && store.id === dutyStoreId)}
                         onSelect={() => {
                           onSelectStore(store.id);
                           setSelectedStore(store);

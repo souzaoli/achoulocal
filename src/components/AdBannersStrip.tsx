@@ -28,6 +28,18 @@ const CAMPAIGN_BADGE_CLASS: Record<string, string> = {
   'COLEÇÃO NOVA': 'bg-violet-600 text-white',
 };
 
+function resolveBannerAssetUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return trimmed;
+  if (/^(https?:|data:|blob:|\.\/|\.\.\/)/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) {
+    const base = import.meta.env.BASE_URL || './';
+    const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+    return `${normalizedBase}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
 export function AdBannersStrip({
   banners,
   stores,
@@ -245,7 +257,7 @@ export function AdBannersStrip({
                   ].join(' ')}
                 >
                   <img
-                    src={banner.imageUrl}
+                    src={resolveBannerAssetUrl(banner.imageUrl)}
                     alt={banner.title}
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"

@@ -235,10 +235,11 @@ export function AchouLocalHeader({
   const neighborhoodLabel = resolvedNeighborhood?.trim() || 'Centro';
   const showPhotoMode =
     activeCity.headerMode === 'foto' && isSafeImageUrl(activeCity.banner_cidade_url);
-  const showGallery3dMode = activeCity.headerMode === 'galeria3d';
-  const gallery3dUrl = showGallery3dMode
-    ? getGallery3dSceneUrl(activeCity.gallery3dPreset)
-    : null;
+  const officialBannerUrl = getGallery3dSceneUrl(
+    activeCity.headerMode === 'galeria3d'
+      ? activeCity.gallery3dPreset
+      : 'maquete-achou-local'
+  );
 
   return (
     <header className="relative z-30 w-full min-w-0 max-w-full shrink-0 bg-[#0B1322] border-b border-cyan-400/25">
@@ -258,20 +259,12 @@ export function AchouLocalHeader({
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center"
             />
-          ) : showGallery3dMode && gallery3dUrl ? (
+          ) : (
             <img
-              src={resolveRelativeAssetUrl(gallery3dUrl)}
+              src={resolveRelativeAssetUrl(officialBannerUrl)}
               alt=""
               className="w-full h-full object-cover object-center"
             />
-          ) : (
-            <div className="w-full h-full flex items-end justify-end bg-gradient-to-br from-[#070E1A] via-[#0B1322] to-[#0E1E36] pl-[18%] sm:pl-[28%]">
-              <CitySkylineSvg
-                preset={activeCity.skylinePreset}
-                customSvg={activeCity.customSkylineSvg}
-                citySlug={activeCity.slug}
-              />
-            </div>
           )}
         </div>
 

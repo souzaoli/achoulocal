@@ -9,8 +9,11 @@ import {
   syncCitySlugInUrl,
 } from './data/cities';
 import {
-  ACTIVE_ASTOLFO_PHARMACY_IDS,
+  ALL_ASTOLFO_DUTY_PHARMACY_IDS,
+  NON_REGISTERED_DUTY_PHARMACIES,
+  getPharmacyDutyForDate,
   getTodayPharmacyDuty,
+  isUnregisteredDutyPharmacy,
   type PharmacyDutyEntry,
 } from './data/pharmacyDuty2027';
 import {
@@ -68,6 +71,7 @@ export default function App() {
     []
   );
   const urlLockedRef = useRef<boolean>(initialUrlSlug !== null || initialRedirect !== null);
+  const manualCityOverrideRef = useRef<boolean>(false);
 
   const [activeCitySlug, setActiveCitySlug] = useState<string>(
     initialRedirect?.citySlug ?? initialUrlSlug ?? DEFAULT_CITY_SLUG
@@ -160,22 +164,59 @@ export default function App() {
     [appState.stores]
   );
 
-  const cityStores = useMemo(
-    () => publicStores.filter((store) => store.city_slug === activeCity.slug),
-    [publicStores, activeCity.slug]
+  const cityStores = useMemo(() => {
+    const baseStores = publicStores.filter((store) => store.city_slug === activeCity.slug);
+    if (activeCity.slug !== 'astolfo-dutra-mg') {
+      return baseStores;
+    }
+    const existingIds = new Set(baseStores.map((s) => s.id));
+    const dutyExtras = NON_REGISTERED_DUTY_PHARMACIES.filter(
+      (p) => !existingIds.has(p.id)
+    ).map(
+      (p): ManagedStoreItem => ({
+        ...p,
+        slug: p.id,
+        status: 'ativo',
+      })
+    );
+    return [...baseStores, ...dutyExtras];
+  }, [publicStores, activeCity.slug]);
+
+  const [todayDuty, setTodayDuty] = useState<PharmacyDutyEntry | null>(() =>
+    getTodayPharmacyDuty()
   );
+  // Seletor temporário de teste (desligado por padrão, não persistido)
+  const [simulatedDutyDate, setSimulatedDutyDate] = useState<string | null>(null);
+
+  useEffect(() => {
+    const refreshDuty = () => setTodayDuty(getTodayPharmacyDuty());
+    refreshDuty();
+    const intervalId = window.setInterval(refreshDuty, 15 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const effectiveDuty = useMemo(
+    () =>
+      simulatedDutyDate
+        ? getPharmacyDutyForDate(simulatedDutyDate)
+        : todayDuty,
+    [simulatedDutyDate, todayDuty]
+  );
+
+  const activeCityDuty = activeCity.slug === 'astolfo-dutra-mg' ? effectiveDuty : null;
 
   const filteredStores = useMemo(() => {
     return cityStores.filter((store) => {
+      const isDutyToday = Boolean(activeCityDuty?.storeId && store.id === activeCityDuty.storeId);
       if (selectedCategory !== 'Todas' && store.category !== selectedCategory) {
         return false;
       }
-      if (onlyOpenNow && !isStoreOpenNow(store)) {
+      if (onlyOpenNow && !isDutyToday && !isStoreOpenNow(store)) {
         return false;
       }
       return true;
     });
-  }, [cityStores, selectedCategory, onlyOpenNow]);
+  }, [cityStores, selectedCategory, onlyOpenNow, activeCityDuty]);
 
   const activeFilterIds = useMemo(() => {
     if (selectedCategory === 'Todas' && !onlyOpenNow) return null;
@@ -190,28 +231,18 @@ export default function App() {
     [appState.banners, activeCity.slug]
   );
 
-  const [todayDuty, setTodayDuty] = useState<PharmacyDutyEntry | null>(() =>
-    getTodayPharmacyDuty()
-  );
-
-  useEffect(() => {
-    const refreshDuty = () => setTodayDuty(getTodayPharmacyDuty());
-    refreshDuty();
-    const intervalId = window.setInterval(refreshDuty, 15 * 60 * 1000);
-    return () => window.clearInterval(intervalId);
-  }, []);
-
-  // Barra de utilidade pública inferior configurável por cidade (padrão: FARMÁCIAS)
+  // Barra de utilidade pública inferior: em Astolfo Dutra exibe TODAS as 8 drogarias do rodízio
+  // (3 cadastradas com telefone/WhatsApp + 5 não cadastradas apenas com nome e PLANTÃO HOJE quando escaladas)
   const utilityBarData = useMemo(() => {
     const cfg = appState.utilityBars[activeCity.slug];
     const title = cfg?.title?.trim() || 'FARMÁCIAS';
     const storeMap = new Map(cityStores.map((s) => [s.id, s]));
 
     if (activeCity.slug === 'astolfo-dutra-mg') {
-      const registeredPharmacies = ACTIVE_ASTOLFO_PHARMACY_IDS.map((id) =>
+      const allDutyPharmacies = ALL_ASTOLFO_DUTY_PHARMACY_IDS.map((id) =>
         storeMap.get(id)
       ).filter((s): s is ManagedStoreItem => Boolean(s));
-      return { title, stores: registeredPharmacies };
+      return { title, stores: allDutyPharmacies };
     }
 
     if (cfg && cfg.storeIds.length > 0) {
@@ -225,8 +256,6 @@ export default function App() {
       stores: cityStores.filter((s) => s.category === 'Farmácia'),
     };
   }, [appState.utilityBars, activeCity.slug, cityStores]);
-
-  const activeCityDuty = activeCity.slug === 'astolfo-dutra-mg' ? todayDuty : null;
 
   const activeStore = useMemo(
     () => publicStores.find((store) => store.id === activeStoreId) ?? null,
@@ -276,6 +305,11 @@ export default function App() {
         return;
       }
 
+      if (userInitiated) {
+        manualCityOverrideRef.current = false;
+        urlLockedRef.current = false;
+      }
+
       setGeoStatus('locating');
 
       navigator.geolocation.getCurrentPosition(
@@ -285,7 +319,7 @@ export default function App() {
           setUserCoords([lat, lng]);
           setGeoStatus('ready');
 
-          if (!userInitiated && urlLockedRef.current) {
+          if (!userInitiated && (urlLockedRef.current || manualCityOverrideRef.current)) {
             return;
           }
 
@@ -393,6 +427,10 @@ export default function App() {
 
   function handleEnterStore(store: StoreItem, focus: 'encarte' | 'video' | null = null) {
     setSelectedStoreId(store.id);
+    if (isUnregisteredDutyPharmacy(store)) {
+      setDrawerExpanded(false);
+      return;
+    }
     if (isStoreVitrineAuthorized(store, storeAuthMap)) {
       setLockedPreviewStore(null);
       setStoreInitialFocus(focus);
@@ -468,6 +506,7 @@ export default function App() {
         resolvedNeighborhood={resolvedNeighborhood}
         onSelectCity={(slug) => {
           urlLockedRef.current = true;
+          manualCityOverrideRef.current = true;
           handleSelectCity(slug, true);
         }}
       />
@@ -590,7 +629,7 @@ export default function App() {
           if (isOpen) setDrawerExpanded(false);
         }}
         onResolvedLocation={({ neighborhood, cityName }) => {
-          if (cityName && !urlLockedRef.current) {
+          if (cityName && !manualCityOverrideRef.current) {
             const norm = cityName
               .normalize('NFD')
               .replace(/[\u0300-\u036f]/g, '')
@@ -614,6 +653,7 @@ export default function App() {
           }
           setResolvedNeighborhood(nextNeighborhood);
         }}
+        dutyStoreId={activeCityDuty?.storeId ?? null}
         isDayOverride={isDayOverride}
         themeMode={themeMode}
         onCycleTheme={handleCycleTheme}
@@ -645,13 +685,17 @@ export default function App() {
         stores={utilityBarData.stores}
         isDay={effectiveIsDay}
         dutyEntry={activeCityDuty}
+        simulatedDutyDate={activeCity.slug === 'astolfo-dutra-mg' ? simulatedDutyDate : null}
+        onChangeSimulatedDutyDate={
+          activeCity.slug === 'astolfo-dutra-mg' ? setSimulatedDutyDate : undefined
+        }
         onSelectDuty={(entry) => {
           if (!entry.storeId) return;
           const target = cityStores.find((s) => s.id === entry.storeId);
           if (!target) return;
           setSelectedStoreId(target.id);
           setDrawerExpanded(false);
-          if (isStoreVitrineAuthorized(target, storeAuthMap)) {
+          if (!isUnregisteredDutyPharmacy(target) && isStoreVitrineAuthorized(target, storeAuthMap)) {
             setLockedPreviewStore(null);
             setStoreInitialFocus(null);
             setActiveStoreId(target.id);

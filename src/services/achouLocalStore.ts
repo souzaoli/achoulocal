@@ -1,5 +1,8 @@
 import { CITIES, type CityConfig } from '../data/cities';
-import { ACTIVE_ASTOLFO_PHARMACY_IDS } from '../data/pharmacyDuty2027';
+import {
+  ALL_ASTOLFO_DUTY_PHARMACY_IDS,
+  UNREGISTERED_DUTY_PHARMACY_IDS,
+} from '../data/pharmacyDuty2027';
 import {
   SPONSORED_BANNERS,
   STORES,
@@ -121,7 +124,8 @@ export interface AchouLocalState {
 const STATE_STORAGE_KEY = 'achou_local_data_v1';
 const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
 const STORE_SEED_SYNC_KEY = 'achou_local_seed_sync_astolfo_v2';
-const UTILITY_SYNC_KEY = 'achou_local_utility_sync_v2';
+const UTILITY_SYNC_KEY = 'achou_local_utility_sync_v3';
+const HEADER_BANNER_SYNC_KEY = 'achou_local_header_banner_sync_v3';
 
 const SYNCED_ASTOLFO_IDS = new Set([
   'quitanda-do-tico',
@@ -176,10 +180,10 @@ function getDefaultSkylinePreset(slug: string): SkylinePreset {
 }
 
 function getDefaultGallery3dPreset(slug: string): Gallery3dPreset {
-  if (slug === 'astolfo-dutra-mg') return 'praca-mineira-rio';
+  if (slug === 'astolfo-dutra-mg') return 'maquete-achou-local';
   if (slug === 'dona-euzebia-mg') return 'centro-comercial-neon';
   if (slug === 'cataguases-mg') return 'metropole-laranja';
-  return 'cidade-pino-neon';
+  return 'maquete-achou-local';
 }
 
 export function buildDefaultState(): AchouLocalState {
@@ -187,7 +191,7 @@ export function buildDefaultState(): AchouLocalState {
     ...city,
     gpsRadiusKm: 15,
     status: 'ativa',
-    headerMode: 'neon',
+    headerMode: 'galeria3d',
     gallery3dPreset: getDefaultGallery3dPreset(city.slug),
     banner_cidade_url: null,
     skylinePreset: getDefaultSkylinePreset(city.slug),
@@ -197,7 +201,11 @@ export function buildDefaultState(): AchouLocalState {
   const stores: ManagedStoreItem[] = STORES.map((store) => ({
     ...store,
     slug: store.id,
-    status: store.vitrineAutorizada === false ? 'pendente' : 'ativo',
+    status: UNREGISTERED_DUTY_PHARMACY_IDS.has(store.id)
+      ? 'ativo'
+      : store.vitrineAutorizada === false
+        ? 'pendente'
+        : 'ativo',
     searchAliases: DEFAULT_SEARCH_ALIASES[store.id] ?? '',
     legacyEdirectoryUrl: DEFAULT_LEGACY_URLS[store.id] ?? '',
   }));
@@ -211,7 +219,7 @@ export function buildDefaultState(): AchouLocalState {
   for (const city of cities) {
     const cityPharmacies =
       city.slug === 'astolfo-dutra-mg'
-        ? ACTIVE_ASTOLFO_PHARMACY_IDS.filter((id) =>
+        ? ALL_ASTOLFO_DUTY_PHARMACY_IDS.filter((id) =>
             stores.some((s) => s.id === id && s.city_slug === city.slug)
           )
         : stores
@@ -235,27 +243,53 @@ export function loadAchouLocalState(): AchouLocalState {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<AchouLocalState>;
 
+    const needsHeaderBannerSync =
+      window.localStorage.getItem(HEADER_BANNER_SYNC_KEY) !== '1';
+
     const cities =
       Array.isArray(parsed.cities) && parsed.cities.length > 0
-        ? parsed.cities.map((c): CityRecord => ({
-            ...c,
-            gpsRadiusKm: Number.isFinite(c.gpsRadiusKm) ? c.gpsRadiusKm : 15,
-            status: (c.status === 'em_implantacao' ? 'em_implantacao' : 'ativa') as CityStatus,
-            headerMode: (
+        ? parsed.cities.map((c): CityRecord => {
+            const rawHeaderMode: HeaderVisualMode =
               c.headerMode === 'foto'
                 ? 'foto'
                 : c.headerMode === 'galeria3d'
                   ? 'galeria3d'
-                  : 'neon'
-            ) as HeaderVisualMode,
-            gallery3dPreset: GALLERY_3D_SCENES.some((s) => s.id === c.gallery3dPreset)
-              ? c.gallery3dPreset
-              : getDefaultGallery3dPreset(c.slug),
-            banner_cidade_url: c.banner_cidade_url ?? null,
-            skylinePreset: c.skylinePreset ?? getDefaultSkylinePreset(c.slug),
-            customSkylineSvg: c.customSkylineSvg ?? null,
-          }))
+                  : 'neon';
+            const upgradedHeaderMode: HeaderVisualMode =
+              needsHeaderBannerSync && rawHeaderMode !== 'foto'
+                ? 'galeria3d'
+                : rawHeaderMode;
+            const upgradedPreset: Gallery3dPreset =
+              needsHeaderBannerSync && rawHeaderMode !== 'foto'
+                ? getDefaultGallery3dPreset(c.slug)
+                : GALLERY_3D_SCENES.some((s) => s.id === c.gallery3dPreset)
+                  ? c.gallery3dPreset
+                  : getDefaultGallery3dPreset(c.slug);
+
+            return {
+              ...c,
+              gpsRadiusKm: Number.isFinite(c.gpsRadiusKm) ? c.gpsRadiusKm : 15,
+              status: (c.status === 'em_implantacao' ? 'em_implantacao' : 'ativa') as CityStatus,
+              headerMode: upgradedHeaderMode,
+              gallery3dPreset: upgradedPreset,
+              banner_cidade_url: c.banner_cidade_url ?? null,
+              skylinePreset: c.skylinePreset ?? getDefaultSkylinePreset(c.slug),
+              customSkylineSvg: c.customSkylineSvg ?? null,
+            };
+          })
         : defaults.cities;
+
+    if (needsHeaderBannerSync) {
+      try {
+        window.localStorage.setItem(
+          STATE_STORAGE_KEY,
+          JSON.stringify({ ...parsed, cities })
+        );
+        window.localStorage.setItem(HEADER_BANNER_SYNC_KEY, '1');
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
 
     // Garante que lojas novas do catálogo estático apareçam mesmo se houver estado salvo antigo
     // e aplica uma única vez a atualização cadastral dos 8 estabelecimentos reais de Astolfo Dutra
@@ -351,10 +385,10 @@ export function loadAchouLocalState(): AchouLocalState {
         : {}),
     };
 
-    const allowedAstolfoSet = new Set(ACTIVE_ASTOLFO_PHARMACY_IDS);
+    const allowedAstolfoSet = new Set(ALL_ASTOLFO_DUTY_PHARMACY_IDS);
     const needsUtilitySync = window.localStorage.getItem(UTILITY_SYNC_KEY) !== '1';
     if (needsUtilitySync && utilityBars['astolfo-dutra-mg']) {
-      const cleanedIds = ACTIVE_ASTOLFO_PHARMACY_IDS.filter((id) =>
+      const cleanedIds = ALL_ASTOLFO_DUTY_PHARMACY_IDS.filter((id) =>
         stores.some((s) => s.id === id && s.city_slug === 'astolfo-dutra-mg')
       );
       utilityBars['astolfo-dutra-mg'] = {

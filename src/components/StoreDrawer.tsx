@@ -11,6 +11,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { haversineDistanceKm } from '../data/cities';
+import { isUnregisteredDutyPharmacy } from '../data/pharmacyDuty2027';
 import {
   buildPhoneHref,
   buildWhatsAppLink,
@@ -89,14 +90,18 @@ export function StoreDrawer({
   const usingNearbyGps = Boolean(gpsActive && userCoords);
 
   const { openItems, closedItems, openCount } = useMemo(() => {
-    const decorated: DecoratedStore[] = stores.map((store) => ({
-      store,
-      isOpen: isStoreOpenNow(store),
-      distanceKm:
-        usingNearbyGps && userCoords
-          ? haversineDistanceKm(userCoords[0], userCoords[1], store.lat, store.lng)
-          : null,
-    }));
+    const decorated: DecoratedStore[] = stores.map((store) => {
+      const isDutyToday = Boolean(dutyStoreId && store.id === dutyStoreId);
+      return {
+        store,
+        // Farmácia escalada no plantão permanece aberta 24h (inclusive de madrugada)
+        isOpen: isDutyToday ? true : isStoreOpenNow(store),
+        distanceKm:
+          usingNearbyGps && userCoords
+            ? haversineDistanceKm(userCoords[0], userCoords[1], store.lat, store.lng)
+            : null,
+      };
+    });
 
     if (usingNearbyGps) {
       const nearbyOpen = decorated
@@ -106,7 +111,12 @@ export function StoreDrawer({
             item.distanceKm !== null &&
             item.distanceKm <= NEARBY_GPS_RADIUS_KM
         )
-        .sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0));
+        .sort((a, b) => {
+          const dutyA = dutyStoreId && a.store.id === dutyStoreId ? 0 : 1;
+          const dutyB = dutyStoreId && b.store.id === dutyStoreId ? 0 : 1;
+          if (dutyA !== dutyB) return dutyA - dutyB;
+          return (a.distanceKm ?? 0) - (b.distanceKm ?? 0);
+        });
 
       return {
         openItems: nearbyOpen,
@@ -151,16 +161,20 @@ export function StoreDrawer({
   }
 
   function renderCard({ store, isOpen, distanceKm }: DecoratedStore) {
+    const isUnregisteredDuty = isUnregisteredDutyPharmacy(store);
     const isSelected = store.id === selectedStoreId;
-    const isAuthorized = isStoreVitrineAuthorized(store, storeAuthMap);
-    const hasWhatsApp = hasDirectWhatsApp(store);
+    const isAuthorized = !isUnregisteredDuty && isStoreVitrineAuthorized(store, storeAuthMap);
+    const hasWhatsApp = !isUnregisteredDuty && hasDirectWhatsApp(store);
     const whatsappUrl = buildWhatsAppLink(store);
-    const phoneHref = buildPhoneHref(store.telefone ?? store.landlineDisplay);
+    const phoneHref = isUnregisteredDuty
+      ? ''
+      : buildPhoneHref(store.telefone ?? store.landlineDisplay);
     const plan = store.plan ?? store.planTier ?? 'basico';
     const isDeliveryOnly = store.deliveryMode === 'delivery_only';
     const isDutyToday = Boolean(dutyStoreId && store.id === dutyStoreId);
-    const campaignTag =
-      store.campaignTag !== undefined
+    const campaignTag = isUnregisteredDuty
+      ? null
+      : store.campaignTag !== undefined
         ? store.campaignTag
         : store.campaignLabel ?? null;
     const campaignBadgeStyle =
@@ -171,25 +185,37 @@ export function StoreDrawer({
     return (
       <article
         key={store.id}
-        onClick={() => (isDeliveryOnly ? onEnterStore(store) : onFocusStore(store))}
+        onClick={() =>
+          isUnregisteredDuty
+            ? onFocusStore(store)
+            : isDeliveryOnly
+              ? onEnterStore(store)
+              : onFocusStore(store)
+        }
         className={[
           'rounded-2xl bg-[#111827] border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer min-w-0',
           isDutyToday
             ? 'border-rose-400/80 ring-1 ring-rose-400/40 shadow-[0_0_16px_rgba(244,63,94,0.18)]'
             : isSelected
               ? 'border-emerald-400 ring-1 ring-emerald-400/30'
-              : plan === 'master'
+              : !isUnregisteredDuty && plan === 'master'
                 ? 'border-amber-400/45 hover:border-amber-300/70'
                 : 'border-white/10 hover:border-white/25',
         ].join(' ')}
       >
         <div className="flex items-start gap-2.5 min-w-0">
-          <img
-            src={store.logoUrl ?? store.facadePhoto}
-            alt={store.name}
-            referrerPolicy="no-referrer"
-            className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-white/10 shrink-0"
-          />
+          {isUnregisteredDuty ? (
+            <div className="w-12 h-12 rounded-xl bg-rose-500/15 border border-rose-400/35 flex items-center justify-center shrink-0 text-rose-200 font-extrabold text-xs">
+              +
+            </div>
+          ) : (
+            <img
+              src={store.logoUrl ?? store.facadePhoto}
+              alt={store.name}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-white/10 shrink-0"
+            />
+          )}
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[10.5px]">
@@ -203,7 +229,7 @@ export function StoreDrawer({
                     : 'text-rose-400 font-semibold whitespace-nowrap'
                 }
               >
-                {isOpen ? 'Aberto agora' : 'Fechado'}
+                {isDutyToday ? 'Plantão 24h' : isOpen ? 'Aberto agora' : 'Fechado'}
               </span>
               {isDutyToday && (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shadow-sm">
@@ -249,7 +275,8 @@ export function StoreDrawer({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 min-w-0">
+        {!isUnregisteredDuty && (
+          <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={(e) => {
@@ -316,7 +343,8 @@ export function StoreDrawer({
             <Share2 className="w-3.5 h-3.5 shrink-0" />
             <span>{sharedFeedbackId === store.id ? 'Copiado' : 'Compartilhar'}</span>
           </button>
-        </div>
+          </div>
+        )}
       </article>
     );
   }

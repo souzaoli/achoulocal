@@ -6,6 +6,7 @@ import {
   DONA_EUZEBIA_BANNERS,
   DONA_EUZEBIA_STORE_ITEMS,
 } from './donaEuzebiaStores';
+import { NON_REGISTERED_DUTY_PHARMACIES } from './pharmacyDuty2027';
 
 export type StoreCategory =
   | 'Farmácia'
@@ -2525,6 +2526,7 @@ export const STORES: StoreItem[] = [
     instagramUrl: 'https://www.instagram.com/portoclin_astolfodutra',
     sellerName: 'Recepção PORTOCLIM',
   },
+  ...NON_REGISTERED_DUTY_PHARMACIES,
   ...DONA_EUZEBIA_STORE_ITEMS,
 ];
 
