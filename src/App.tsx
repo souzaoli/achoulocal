@@ -759,7 +759,7 @@ export default function App() {
   return (
     <div
       className={[
-        'min-h-[100dvh] lg:h-[100dvh] w-full min-w-0 max-w-full overflow-x-clip flex flex-col lg:overflow-hidden transition-colors duration-300',
+        'min-h-screen w-full min-w-0 max-w-full overflow-x-clip overflow-y-auto flex flex-col transition-colors duration-300',
         effectiveIsDay ? 'bg-[#F8FAFC] text-[#0F172A]' : 'bg-[#0B1322] text-slate-100',
       ].join(' ')}
     >
