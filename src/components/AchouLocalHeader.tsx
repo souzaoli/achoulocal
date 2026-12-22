@@ -540,7 +540,7 @@ export function AchouLocalHeader({
       </div>
 
       {/* Overlay Hero integrado: logo "Achou Local • AO VIVO", sininho discreto + seletor de cidade */}
-      <div className="relative z-10 w-full min-w-0 max-w-7xl mx-auto px-3 sm:px-6 min-h-[104px] sm:min-h-[118px] lg:min-h-[106px] py-3 sm:py-3.5 flex flex-col justify-between gap-2">
+      <div className="relative z-10 w-full min-w-0 max-w-7xl mx-auto px-3 sm:px-6 min-h-[88px] sm:min-h-[106px] py-2 sm:py-3.5 flex flex-col justify-between gap-1.5 sm:gap-2">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <AchouLocalLogo />
 

@@ -760,7 +760,7 @@ export default function App() {
   return (
     <div
       className={[
-        'min-h-screen w-full min-w-0 max-w-full overflow-x-clip overflow-y-auto flex flex-col transition-colors duration-300',
+        'h-[100dvh] overflow-hidden md:h-auto md:min-h-screen md:overflow-y-auto w-full min-w-0 max-w-full overflow-x-clip flex flex-col transition-colors duration-300',
         effectiveIsDay ? 'bg-[#F8FAFC] text-[#0F172A]' : 'bg-[#0B1322] text-slate-100',
       ].join(' ')}
     >
@@ -798,7 +798,7 @@ export default function App() {
         <nav
           aria-label="Filtros e categorias de lojas"
           className={[
-            'w-full min-w-0 max-w-full shrink-0 border-b px-3 sm:px-6 py-2 z-20 transition-colors duration-300',
+            'w-full min-w-0 max-w-full shrink-0 border-b px-3 sm:px-6 py-1.5 md:py-2 z-20 transition-colors duration-300',
             effectiveIsDay
               ? 'bg-[#F8FAFC] border-slate-200'
               : 'bg-[#0B1322] border-white/15',

@@ -189,7 +189,7 @@ export function AdBannersStrip({
       onFocusCapture={pauseImmediately}
       onBlurCapture={() => resumeAfterDelay(0)}
       className={[
-        'w-full min-w-0 max-w-full shrink-0 border-b pt-2 pb-1.5 transition-colors duration-300',
+        'w-full min-w-0 max-w-full shrink-0 border-b pt-1.5 pb-1 md:pt-2 md:pb-1.5 transition-colors duration-300',
         isDay
           ? 'bg-[#F8FAFC] border-slate-200'
           : 'bg-[#0B1322] border-white/10',
@@ -250,7 +250,7 @@ export function AdBannersStrip({
                   data-banner-idx={idx}
                   onClick={() => onOpenStoreById(targetStoreId, primaryFocus)}
                   className={[
-                    'group relative snap-start shrink-0 h-[142px] sm:h-[156px] max-w-full rounded-2xl overflow-hidden border border-white/15 shadow-lg cursor-pointer bg-slate-900 transition-transform duration-150',
+                    'group relative snap-start shrink-0 h-[120px] sm:h-[144px] md:h-[156px] max-w-full rounded-2xl overflow-hidden border border-white/15 shadow-lg cursor-pointer bg-slate-900 transition-transform duration-150',
                     orderedBanners.length === 1
                       ? 'w-[calc(100vw-24px)] sm:w-[min(92vw,760px)]'
                       : 'w-[min(90vw,540px)] sm:w-[540px] lg:w-[590px]',
@@ -280,7 +280,7 @@ export function AdBannersStrip({
                     className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-slate-950/30 pointer-events-none"
                   />
 
-                  <div className="relative z-10 h-full p-3.5 sm:p-4 flex flex-col justify-between">
+                  <div className="relative z-10 h-full p-2.5 sm:p-4 flex flex-col justify-between">
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span
                         className={[
@@ -302,14 +302,14 @@ export function AdBannersStrip({
                     </div>
 
                     <div className="min-w-0 max-w-[92%] sm:max-w-[88%]">
-                      <h2 className="font-display text-base sm:text-xl font-bold text-white leading-tight truncate">
+                      <h2 className="font-display text-[15px] sm:text-xl font-bold text-white leading-tight truncate">
                         {banner.title}
                       </h2>
-                      <p className="mt-0.5 text-[11.5px] sm:text-xs text-slate-200 line-clamp-1">
+                      <p className="mt-0.5 text-[11px] sm:text-xs text-slate-200 line-clamp-1">
                         {banner.subtitle}
                       </p>
 
-                      <div className="mt-2.5 flex items-center gap-2">
+                      <div className="mt-1.5 sm:mt-2.5 flex items-center gap-2">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -317,7 +317,7 @@ export function AdBannersStrip({
                             onOpenStoreById(targetStoreId, primaryFocus);
                           }}
                           className={[
-                            'min-h-[34px] px-3 sm:px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm',
+                            'min-h-[30px] sm:min-h-[34px] px-3 sm:px-3.5 rounded-xl text-[11.5px] sm:text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm',
                             hasFlyer
                               ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
                               : hasVideo

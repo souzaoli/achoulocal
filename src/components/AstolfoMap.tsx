@@ -1252,10 +1252,10 @@ export function AstolfoMap({
   }, [isRegionalView, selectedStore]);
 
   return (
-    <div className="w-full min-w-0 max-w-full shrink-0 flex flex-col bg-[var(--rv-frame-bg,#0B1120)]">
-      {/* Área do mapa com altura confortável sem travar a rolagem da página */}
+    <div className="w-full min-w-0 max-w-full flex-1 min-h-0 md:flex-none md:shrink-0 flex flex-col bg-[var(--rv-frame-bg,#0B1120)]">
+      {/* Área do mapa: preenche o espaço exato restante no celular e mantém altura confortável com rolagem no desktop */}
       <div
-        className="rv-cyber-map relative w-full min-w-0 max-w-full h-[65vh] min-h-[420px] overflow-hidden bg-[#0a0e17]"
+        className="rv-cyber-map relative w-full min-w-0 max-w-full flex-1 min-h-0 md:flex-none md:h-[65vh] md:min-h-[420px] overflow-hidden bg-[#0a0e17]"
         style={{ width: '100%' }}
       >
         {GOOGLE_MAPS_API_KEY ? (
