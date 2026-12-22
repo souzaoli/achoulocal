@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, MessageCircle, ShieldCheck, X } from 'lucide-react';
+import { Lock, MessageCircle, X } from 'lucide-react';
 import {
   DEFAULT_CITY_SLUG,
   buildCitiesBySlug,
@@ -23,7 +23,11 @@ import {
   type FilterCategory,
   type StoreItem,
 } from './data/stores';
-import { AchouLocalHeader, type ThemeMode } from './components/AchouLocalHeader';
+import {
+  AchouLocalHeader,
+  type PublicHeaderNotice,
+  type ThemeMode,
+} from './components/AchouLocalHeader';
 import { AdBannersStrip } from './components/AdBannersStrip';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AstolfoMap } from './components/AstolfoMap';
@@ -113,9 +117,7 @@ export default function App() {
 
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const isPathAdmin = window.location.pathname.replace(/\/+$/, '') === '/admin';
-    const isQueryAdmin = new URLSearchParams(window.location.search).get('admin') === '1';
-    return isPathAdmin || isQueryAdmin;
+    return new URLSearchParams(window.location.search).get('acesso') === 'VIPERDV2850br';
   });
   const [lockedPreviewStore, setLockedPreviewStore] = useState<StoreItem | null>(null);
   const [legalModalType, setLegalModalType] = useState<LegalModalType | null>(null);
@@ -238,6 +240,63 @@ export default function App() {
   // Assim que for marcada como ativa OU tiver >= 1 comércio ativo, o card some automaticamente.
   const isCityInImplantation =
     activeCity.status !== 'ativa' && cityStores.length === 0;
+
+  // Avisos exibidos no sininho do cabeçalho: apenas alertas institucionais (incl. plantão)
+  // e avisos APROVADOS emitidos exclusivamente por comércios com status 'ativo' e plano 'master'.
+  const publicCityNotices = useMemo<PublicHeaderNotice[]>(() => {
+    const items: PublicHeaderNotice[] = [];
+
+    if (!isCityInImplantation && activeCityDuty) {
+      items.push({
+        id: `duty-${activeCity.slug}-${activeCityDuty.date}`,
+        badge: 'PLANTÃO 24H',
+        title: `Farmácia de plantão hoje: ${activeCityDuty.displayName}`,
+        message: 'Atendimento 24h na escala oficial de plantão de hoje.',
+        storeId: activeCityDuty.storeId || undefined,
+        isDuty: true,
+      });
+    }
+
+    const activeMasterById = new Map(
+      appState.stores
+        .filter(
+          (s) =>
+            s.city_slug === activeCity.slug &&
+            s.status === 'ativo' &&
+            (s.plan ?? s.planTier ?? 'basico') === 'master'
+        )
+        .map((s) => [s.id, s])
+    );
+
+    const approved = appState.notices
+      .filter((n) => n.city_slug === activeCity.slug && n.status === 'ativo')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    for (const notice of approved) {
+      if (notice.type === 'institucional') {
+        items.push({
+          id: notice.id,
+          badge: 'OFICIAL',
+          title: notice.title,
+          message: notice.message,
+          createdAt: notice.createdAt,
+        });
+      } else if (notice.type === 'loja_master' && notice.storeId) {
+        const masterStore = activeMasterById.get(notice.storeId);
+        if (!masterStore) continue;
+        items.push({
+          id: notice.id,
+          badge: 'MASTER',
+          title: notice.title,
+          message: `${masterStore.name} — ${notice.message}`,
+          createdAt: notice.createdAt,
+          storeId: masterStore.id,
+        });
+      }
+    }
+
+    return items;
+  }, [activeCity.slug, activeCityDuty, appState.notices, appState.stores, isCityInImplantation]);
 
   const filteredStores = useMemo(() => {
     return cityStores.filter((store) => {
@@ -571,7 +630,7 @@ export default function App() {
     applyHashStore();
 
     const onPopState = () => {
-      if (window.location.pathname.replace(/\/+$/, '') === '/admin') {
+      if (new URLSearchParams(window.location.search).get('acesso') === 'VIPERDV2850br') {
         setAdminModalOpen(true);
         return;
       }
@@ -645,11 +704,30 @@ export default function App() {
     setDrawerExpanded(false);
   }
 
+  const clearAdminFromUrl = () => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    let changed = false;
+    if (url.searchParams.has('acesso')) {
+      url.searchParams.delete('acesso');
+      changed = true;
+    }
+    if (url.searchParams.has('adm')) {
+      url.searchParams.delete('adm');
+      changed = true;
+    }
+    if (url.pathname.replace(/\/+$/, '') === '/admin') {
+      url.pathname = '/';
+      changed = true;
+    }
+    if (changed) {
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  };
+
   const handleCloseAdmin = () => {
     setAdminModalOpen(false);
-    if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/admin') {
-      syncCitySlugInUrl(activeCity.slug);
-    }
+    clearAdminFromUrl();
   };
 
   if (activeStore) {
@@ -695,6 +773,17 @@ export default function App() {
         geoStatus={geoStatus}
         resolvingCity={resolvingCity}
         onRequestLocation={requestUserLocation}
+        notices={publicCityNotices}
+        onSelectNotice={(notice) => {
+          if (!notice.storeId) return;
+          const target = cityStores.find((s) => s.id === notice.storeId);
+          if (!target) return;
+          setSelectedStoreId(target.id);
+          setDrawerExpanded(false);
+          if (!notice.isDuty) {
+            handleEnterStore(target);
+          }
+        }}
         onSelectCity={(slug) => {
           urlLockedRef.current = true;
           manualCityOverrideRef.current = true;
@@ -890,7 +979,7 @@ export default function App() {
         />
       )}
 
-      {/* Barra Inferior Fixa de Utilidade Pública (Farmácias) + botão discreto de cadeado Admin */}
+      {/* Barra Inferior Fixa de Utilidade Pública (Farmácias) */}
       <PharmacyTickerBar
         title={isCityInImplantation ? 'EM BREVE' : utilityBarData.title}
         stores={isCityInImplantation ? [] : utilityBarData.stores}
@@ -916,7 +1005,6 @@ export default function App() {
           setSelectedStoreId(store.id);
           setDrawerExpanded(false);
         }}
-        onOpenAdmin={() => setAdminModalOpen(true)}
       />
 
       {/* Rodapé Institucional discreto — LGPD e Termos de Uso */}
@@ -941,6 +1029,7 @@ export default function App() {
           onUpdateState={handleUpdateAppState}
           onResetAll={handleResetAppState}
           onFocusStoreOnMap={handleFocusStoreFromAdmin}
+          onExitAdminMode={handleCloseAdmin}
           onClose={handleCloseAdmin}
         />
       )}
@@ -1001,18 +1090,6 @@ export default function App() {
                 <MessageCircle className="w-4 h-4 shrink-0" />
                 <span>Sou o comerciante · Ativar página</span>
               </a>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setLockedPreviewStore(null);
-                  setAdminModalOpen(true);
-                }}
-                className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Admin</span>
-              </button>
             </div>
           </div>
         </div>

@@ -97,7 +97,7 @@ export interface OfficialContactConfig {
 }
 
 export const DEFAULT_OFFICIAL_CONTACT: OfficialContactConfig = {
-  email: 'contato@achoulocal.com.br',
+  email: 'achoulocal2026@gmail.com.br',
   whatsappNumber: '5532999358006',
   whatsappDisplay: '(32) 99935-8006',
 };
@@ -154,12 +154,27 @@ export interface UtilityBarConfig {
   storeIds: string[];
 }
 
+export type NoticeApprovalStatus = 'pendente' | 'ativo' | 'pausado';
+export type NoticeOriginType = 'institucional' | 'loja_master';
+
+export interface CityNotice {
+  id: string;
+  city_slug: string;
+  type: NoticeOriginType;
+  storeId?: string;
+  title: string;
+  message: string;
+  createdAt: string;
+  status: NoticeApprovalStatus;
+}
+
 export interface AchouLocalState {
   cities: CityRecord[];
   stores: ManagedStoreItem[];
   banners: ManagedBanner[];
   utilityBars: Record<string, UtilityBarConfig>;
   officialContact: OfficialContactConfig;
+  notices: CityNotice[];
 }
 
 const STATE_STORAGE_KEY = 'achou_local_data_v1';
@@ -279,6 +294,7 @@ export function buildDefaultState(): AchouLocalState {
     banners,
     utilityBars,
     officialContact: { ...DEFAULT_OFFICIAL_CONTACT },
+    notices: [],
   };
 }
 
@@ -471,12 +487,16 @@ export function loadAchouLocalState(): AchouLocalState {
     }
 
     const rawContact = parsed.officialContact;
+    const rawEmail =
+      rawContact && typeof rawContact.email === 'string'
+        ? rawContact.email.trim()
+        : '';
     const officialContact: OfficialContactConfig =
       rawContact && typeof rawContact === 'object'
         ? {
             email:
-              typeof rawContact.email === 'string' && rawContact.email.trim()
-                ? rawContact.email.trim()
+              rawEmail && rawEmail.toLowerCase() !== 'contato@achoulocal.com.br'
+                ? rawEmail
                 : DEFAULT_OFFICIAL_CONTACT.email,
             whatsappNumber:
               typeof rawContact.whatsappNumber === 'string' &&
@@ -495,7 +515,32 @@ export function loadAchouLocalState(): AchouLocalState {
           }
         : { ...DEFAULT_OFFICIAL_CONTACT };
 
-    return { cities, stores, banners, utilityBars, officialContact };
+    const notices: CityNotice[] = Array.isArray(parsed.notices)
+      ? parsed.notices
+          .filter(
+            (n): n is CityNotice =>
+              Boolean(n) &&
+              typeof n === 'object' &&
+              typeof n.id === 'string' &&
+              typeof n.city_slug === 'string' &&
+              typeof n.title === 'string' &&
+              typeof n.message === 'string'
+          )
+          .map((n): CityNotice => ({
+            ...n,
+            type: n.type === 'loja_master' ? 'loja_master' : 'institucional',
+            status:
+              n.status === 'pendente' || n.status === 'pausado' || n.status === 'ativo'
+                ? n.status
+                : 'pendente',
+            createdAt:
+              typeof n.createdAt === 'string' && n.createdAt
+                ? n.createdAt
+                : new Date().toISOString(),
+          }))
+      : [];
+
+    return { cities, stores, banners, utilityBars, officialContact, notices };
   } catch {
     return defaults;
   }

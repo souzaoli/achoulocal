@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   Loader2,
   LocateFixed,
@@ -46,6 +47,16 @@ interface SearchEntry {
   distanceKm?: number;
 }
 
+export interface PublicHeaderNotice {
+  id: string;
+  badge: 'PLANTÃO 24H' | 'OFICIAL' | 'MASTER';
+  title: string;
+  message: string;
+  createdAt?: string;
+  storeId?: string;
+  isDuty?: boolean;
+}
+
 interface AchouLocalHeaderProps {
   activeCity: CityRecord;
   cities: CityRecord[];
@@ -54,6 +65,8 @@ interface AchouLocalHeaderProps {
   userCoords?: [number, number] | null;
   geoStatus?: 'idle' | 'locating' | 'ready' | 'denied';
   resolvingCity?: boolean;
+  notices?: PublicHeaderNotice[];
+  onSelectNotice?: (notice: PublicHeaderNotice) => void;
   onRequestLocation?: (userInitiated: boolean) => void;
   onSelectCity: (slug: string) => void;
   onSelectNationalCity?: (mun: IbgeMunicipality) => Promise<void> | void;
@@ -257,17 +270,21 @@ export function AchouLocalHeader({
   userCoords = null,
   geoStatus = 'idle',
   resolvingCity = false,
+  notices = [],
+  onSelectNotice,
   onRequestLocation,
   onSelectCity,
   onSelectNationalCity,
 }: AchouLocalHeaderProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [nationalCities, setNationalCities] = useState<
     Array<IbgeMunicipality & { normName: string; normFull: string }>
   >([]);
   const [loadingNational, setLoadingNational] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const noticesRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Carrega a base nacional completa em segundo plano com cache em localStorage
@@ -321,6 +338,26 @@ export function AchouLocalHeader({
       document.removeEventListener('keydown', handleEsc);
     };
   }, [dropdownOpen]);
+
+  useEffect(() => {
+    if (!noticesOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (noticesRef.current && !noticesRef.current.contains(e.target as Node)) {
+        setNoticesOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNoticesOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [noticesOpen]);
 
   // Considera cidades implantadas/ativas no Achou Local
   const implantedCities = useMemo(
@@ -502,10 +539,124 @@ export function AchouLocalHeader({
         />
       </div>
 
-      {/* Overlay Hero integrado: apenas logo "Achou Local • AO VIVO" + seletor de cidade */}
+      {/* Overlay Hero integrado: logo "Achou Local • AO VIVO", sininho discreto + seletor de cidade */}
       <div className="relative z-10 w-full min-w-0 max-w-7xl mx-auto px-3 sm:px-6 min-h-[104px] sm:min-h-[118px] lg:min-h-[106px] py-3 sm:py-3.5 flex flex-col justify-between gap-2">
-        <div className="flex items-center justify-start min-w-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <AchouLocalLogo />
+
+          <div className="relative shrink-0" ref={noticesRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setDropdownOpen(false);
+                setNoticesOpen((prev) => !prev);
+              }}
+              aria-expanded={noticesOpen}
+              aria-haspopup="dialog"
+              aria-label={`Avisos de ${activeCity.nome} (${notices.length} ${notices.length === 1 ? 'ativo' : 'ativos'})`}
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-950/78 hover:bg-slate-900/95 backdrop-blur-md border border-white/20 hover:border-cyan-400/60 text-slate-100 flex items-center justify-center shadow-md transition-colors cursor-pointer"
+            >
+              <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+              {notices.length > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 border border-slate-950 text-[10px] font-extrabold text-white flex items-center justify-center tabular-nums shadow">
+                  {notices.length > 9 ? '9+' : notices.length}
+                </span>
+              )}
+            </button>
+
+            {noticesOpen && (
+              <div
+                role="dialog"
+                aria-label={`Avisos ativos em ${activeCity.nome} – ${activeCity.uf}`}
+                className="absolute right-0 top-[calc(100%+8px)] w-[min(92vw,340px)] max-h-[380px] rounded-2xl bg-[#0B1322]/98 backdrop-blur-md border border-cyan-400/35 shadow-2xl overflow-hidden flex flex-col z-50 text-slate-100"
+              >
+                <div className="px-3.5 py-2.5 bg-[#0F172A] border-b border-white/10 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-white truncate">
+                      Avisos · {activeCity.nome}
+                    </p>
+                    <p className="text-[10.5px] text-slate-400 truncate">
+                      Alertas oficiais e lojas do Plano Master
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNoticesOpen(false)}
+                    aria-label="Fechar avisos"
+                    className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
+                  {notices.length === 0 ? (
+                    <p className="py-6 px-3 text-center text-xs text-slate-400">
+                      Nenhum aviso ativo para {activeCity.nome} no momento.
+                    </p>
+                  ) : (
+                    notices.map((notice) => {
+                      const badgeClass =
+                        notice.badge === 'PLANTÃO 24H'
+                          ? 'bg-rose-500 text-white'
+                          : notice.badge === 'MASTER'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-cyan-400 text-slate-950';
+                      const clickable = Boolean(notice.storeId && onSelectNotice);
+                      return (
+                        <button
+                          key={notice.id}
+                          type="button"
+                          disabled={!clickable}
+                          onClick={() => {
+                            if (!clickable) return;
+                            setNoticesOpen(false);
+                            onSelectNotice?.(notice);
+                          }}
+                          className={[
+                            'w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors',
+                            notice.badge === 'PLANTÃO 24H'
+                              ? 'bg-rose-500/10 border-rose-400/35'
+                              : notice.badge === 'MASTER'
+                                ? 'bg-amber-500/10 border-amber-400/30'
+                                : 'bg-slate-900/90 border-white/10',
+                            clickable
+                              ? 'hover:border-cyan-400/60 cursor-pointer'
+                              : 'cursor-default',
+                          ].join(' ')}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={[
+                                'px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase tracking-wide whitespace-nowrap',
+                                badgeClass,
+                              ].join(' ')}
+                            >
+                              {notice.badge}
+                            </span>
+                            {notice.createdAt && (
+                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                {new Date(notice.createdAt).toLocaleDateString('pt-BR', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold text-white leading-snug">
+                            {notice.title}
+                          </p>
+                          <p className="text-[11px] text-slate-300 leading-relaxed">
+                            {notice.message}
+                          </p>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-start min-w-0">

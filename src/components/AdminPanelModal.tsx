@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bell,
   Check,
   Copy,
   Eye,
@@ -38,11 +39,14 @@ import {
   signOutAdmin,
   type AchouLocalState,
   type BannerApprovalStatus,
+  type CityNotice,
   type CityRecord,
   type CityStatus,
   type HighlightBadge,
   type ManagedBanner,
   type ManagedStoreItem,
+  type NoticeApprovalStatus,
+  type NoticeOriginType,
   type SkylinePreset,
   type StoreApprovalStatus,
 } from '../services/achouLocalStore';
@@ -66,10 +70,11 @@ interface AdminPanelModalProps {
   onUpdateState: (updater: (prev: AchouLocalState) => AchouLocalState) => void;
   onResetAll: () => void;
   onFocusStoreOnMap: (citySlug: string, storeId: string) => void;
+  onExitAdminMode?: () => void;
   onClose: () => void;
 }
 
-type AdminTab = 'cidades' | 'lojas' | 'destaques' | 'seo' | 'contato';
+type AdminTab = 'cidades' | 'lojas' | 'destaques' | 'seo' | 'contato' | 'avisos';
 type StatusFilterValue = 'todos' | StoreApprovalStatus;
 
 const STATUS_TABS: { id: StatusFilterValue; label: string }[] = [
@@ -120,6 +125,7 @@ export function AdminPanelModal({
   onUpdateState,
   onResetAll,
   onFocusStoreOnMap,
+  onExitAdminMode,
   onClose,
 }: AdminPanelModalProps) {
   const [authed, setAuthed] = useState<boolean>(() => isAdminAuthenticated());
@@ -144,6 +150,15 @@ export function AdminPanelModal({
   const [editingStore, setEditingStore] = useState<ManagedStoreItem | null>(null);
   const [pendingDeleteStore, setPendingDeleteStore] = useState<ManagedStoreItem | null>(null);
   const [contactSavedNotice, setContactSavedNotice] = useState(false);
+
+  // Estado Etapa 6 — Avisos e Notificações (Plano Master)
+  const [noticeStatusFilter, setNoticeStatusFilter] = useState<'todos' | NoticeApprovalStatus>('todos');
+  const [newNoticeType, setNewNoticeType] = useState<NoticeOriginType>('institucional');
+  const [newNoticeStoreId, setNewNoticeStoreId] = useState('');
+  const [newNoticeTitle, setNewNoticeTitle] = useState('');
+  const [newNoticeMessage, setNewNoticeMessage] = useState('');
+  const [newNoticeError, setNewNoticeError] = useState<string | null>(null);
+  const [pendingDeleteNotice, setPendingDeleteNotice] = useState<CityNotice | null>(null);
 
   // Estado Etapa 3 — Destaques & Barra Inferior
   const [bannerStatusFilter, setBannerStatusFilter] = useState<'todos' | BannerApprovalStatus>('todos');
@@ -208,6 +223,21 @@ export function AdminPanelModal({
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }, [state.banners, targetUtilityCitySlug]);
 
+  const activeMasterStoresInCity = useMemo(() => {
+    return state.stores.filter(
+      (s) =>
+        s.city_slug === targetUtilityCitySlug &&
+        s.status === 'ativo' &&
+        (s.plan ?? s.planTier ?? 'basico') === 'master'
+    );
+  }, [state.stores, targetUtilityCitySlug]);
+
+  const cityNotices = useMemo(() => {
+    return state.notices
+      .filter((n) => n.city_slug === targetUtilityCitySlug)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [state.notices, targetUtilityCitySlug]);
+
   const cityUtilityConfig = state.utilityBars[targetUtilityCitySlug] ?? {
     title: 'FARMÁCIAS',
     storeIds: [],
@@ -234,6 +264,11 @@ export function AdminPanelModal({
     setAuthed(false);
     setLoginUser('');
     setLoginPass('');
+    if (onExitAdminMode) {
+      onExitAdminMode();
+    } else {
+      onClose();
+    }
   }
 
   function updateCityField<K extends keyof CityRecord>(
@@ -339,6 +374,79 @@ export function AdminPanelModal({
     }));
   }
 
+  function handleQuickStorePlan(storeId: string, nextPlan: PlanTier) {
+    onUpdateState((prev) => ({
+      ...prev,
+      stores: prev.stores.map((s) =>
+        s.id === storeId ? { ...s, plan: nextPlan, planTier: nextPlan } : s
+      ),
+    }));
+  }
+
+  function handleCreateNotice(e: FormEvent) {
+    e.preventDefault();
+    setNewNoticeError(null);
+    const title = newNoticeTitle.trim();
+    const message = newNoticeMessage.trim();
+    if (!title) {
+      setNewNoticeError('Informe o título do aviso.');
+      return;
+    }
+    if (!message) {
+      setNewNoticeError('Informe o texto do aviso.');
+      return;
+    }
+    if (newNoticeType === 'loja_master') {
+      const eligible = activeMasterStoresInCity.find((s) => s.id === newNoticeStoreId);
+      if (!eligible) {
+        setNewNoticeError(
+          'Apenas comércios ativos com Plano Master podem emitir avisos no sininho.'
+        );
+        return;
+      }
+    }
+
+    const newNotice: CityNotice = {
+      id: `notice-${Date.now()}`,
+      city_slug: targetUtilityCitySlug,
+      type: newNoticeType,
+      storeId: newNoticeType === 'loja_master' ? newNoticeStoreId : undefined,
+      title,
+      message,
+      createdAt: new Date().toISOString(),
+      // Entra obrigatoriamente como Pendente de Aprovação
+      status: 'pendente',
+    };
+
+    onUpdateState((prev) => ({
+      ...prev,
+      notices: [newNotice, ...prev.notices],
+    }));
+    setNewNoticeTitle('');
+    setNewNoticeMessage('');
+    setNewNoticeStoreId('');
+    setNoticeStatusFilter('pendente');
+  }
+
+  function handleQuickNoticeStatus(noticeId: string, nextStatus: NoticeApprovalStatus) {
+    onUpdateState((prev) => ({
+      ...prev,
+      notices: prev.notices.map((n) =>
+        n.id === noticeId ? { ...n, status: nextStatus } : n
+      ),
+    }));
+  }
+
+  function handleConfirmDeleteNotice() {
+    if (!pendingDeleteNotice) return;
+    const deleteId = pendingDeleteNotice.id;
+    onUpdateState((prev) => ({
+      ...prev,
+      notices: prev.notices.filter((n) => n.id !== deleteId),
+    }));
+    setPendingDeleteNotice(null);
+  }
+
   function handleConfirmDeleteStore() {
     if (!pendingDeleteStore) return;
     const deleteId = pendingDeleteStore.id;
@@ -348,6 +456,7 @@ export function AdminPanelModal({
       banners: prev.banners.filter(
         (b) => b.storeId !== deleteId && b.storeSlug !== deleteId
       ),
+      notices: prev.notices.filter((n) => n.storeId !== deleteId),
     }));
     setPendingDeleteStore(null);
   }
@@ -751,10 +860,10 @@ export function AdminPanelModal({
             <button
               type="button"
               onClick={handleSignOut}
-              className="h-9 px-3 rounded-xl bg-slate-800 hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/40 text-xs font-bold text-slate-200 hover:text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-xs font-bold text-rose-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sair</span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span>Sair do modo ADM</span>
             </button>
 
             <button
@@ -777,6 +886,7 @@ export function AdminPanelModal({
               { id: 'destaques', label: '3. Destaques & Barra', icon: Megaphone },
               { id: 'seo', label: '4. SEO & eDirectory', icon: Globe },
               { id: 'contato', label: '5. Contato Oficial', icon: ShieldCheck },
+              { id: 'avisos', label: '6. Avisos (Master)', icon: Bell },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -1388,6 +1498,37 @@ export function AdminPanelModal({
                               </option>
                               <option value="pausado" className="bg-slate-950 text-rose-300">
                                 Pausado / Bloqueado (desligado)
+                              </option>
+                            </select>
+                          </label>
+
+                          <label className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-slate-400 font-semibold shrink-0">
+                              Plano:
+                            </span>
+                            <select
+                              value={p}
+                              onChange={(e) =>
+                                handleQuickStorePlan(store.id, e.target.value as PlanTier)
+                              }
+                              aria-label={`Alterar plano de ${store.name}`}
+                              className={[
+                                'flex-1 min-w-0 h-8 rounded-lg border px-2 text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-[#00D2FF] cursor-pointer',
+                                p === 'master'
+                                  ? 'bg-amber-950/50 border-amber-400/50 text-amber-200'
+                                  : p === 'destaque'
+                                    ? 'bg-cyan-950/50 border-cyan-400/45 text-cyan-200'
+                                    : 'bg-slate-950 border-white/20 text-slate-200',
+                              ].join(' ')}
+                            >
+                              <option value="basico" className="bg-slate-950 text-slate-200">
+                                Básico (sem avisos no sino)
+                              </option>
+                              <option value="destaque" className="bg-slate-950 text-cyan-200">
+                                Destaque (sem avisos no sino)
+                              </option>
+                              <option value="master" className="bg-slate-950 text-amber-300">
+                                Master (pode emitir avisos no sino)
                               </option>
                             </select>
                           </label>
@@ -2039,7 +2180,7 @@ export function AdminPanelModal({
                           },
                         }));
                       }}
-                      placeholder="contato@achoulocal.com.br"
+                      placeholder="achoulocal2026@gmail.com.br"
                       className="w-full h-10 rounded-xl bg-slate-950 border border-white/15 px-3 text-xs sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
                     />
                   </label>
@@ -2114,6 +2255,290 @@ export function AdminPanelModal({
                     <Check className="w-3.5 h-3.5" />
                     <span>{contactSavedNotice ? 'Contato salvo!' : 'Confirmar contato oficial'}</span>
                   </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ETAPA 6 – AVISOS E NOTIFICAÇÕES (PLANO MASTER) */}
+          {activeTab === 'avisos' && (
+            <div className="space-y-4 max-w-3xl">
+              <div className="rounded-2xl bg-slate-900/90 border border-amber-400/35 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0">
+                      <Bell className="w-5 h-5 text-amber-300" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-white">
+                        Avisos e Notificações (Plano Master)
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">
+                        Somente <strong className="text-slate-200">avisos oficiais da plataforma</strong>{' '}
+                        e lojas com <strong className="text-amber-300">Plano Master + Status Ativo</strong>{' '}
+                        podem emitir alertas no sininho público de{' '}
+                        <strong className="text-cyan-300">
+                          {state.cities.find((c) => c.slug === targetUtilityCitySlug)?.nome ??
+                            targetUtilityCitySlug}
+                        </strong>
+                        . Comércios dos planos Básico e Destaque ficam bloqueados.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={handleCreateNotice}
+                  className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 space-y-3"
+                >
+                  <p className="text-xs font-bold text-white">Criar novo aviso</p>
+
+                  {newNoticeError && (
+                    <div
+                      role="alert"
+                      className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-[11px] font-semibold text-rose-200"
+                    >
+                      {newNoticeError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        Origem do aviso
+                      </span>
+                      <select
+                        value={newNoticeType}
+                        onChange={(e) => {
+                          setNewNoticeType(e.target.value as NoticeOriginType);
+                          setNewNoticeError(null);
+                        }}
+                        className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-2.5 text-xs text-white"
+                      >
+                        <option value="institucional">
+                          Aviso Oficial da Plataforma (Institucional)
+                        </option>
+                        <option value="loja_master">
+                          Comércio do Plano Master (Ativo)
+                        </option>
+                      </select>
+                    </label>
+
+                    {newNoticeType === 'loja_master' && (
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-semibold text-amber-200">
+                          Loja Master elegível
+                        </span>
+                        <select
+                          value={newNoticeStoreId}
+                          onChange={(e) => {
+                            setNewNoticeStoreId(e.target.value);
+                            setNewNoticeError(null);
+                          }}
+                          className="w-full h-9 rounded-lg bg-slate-900 border border-amber-400/40 px-2.5 text-xs text-white"
+                        >
+                          <option value="">Selecione uma loja Master ativa...</option>
+                          {activeMasterStoresInCity.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                        {activeMasterStoresInCity.length === 0 && (
+                          <span className="block text-[10.5px] text-amber-300">
+                            Nenhuma loja Master ativa nesta cidade. Altere o plano na aba 2.
+                          </span>
+                        )}
+                      </label>
+                    )}
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">Título</span>
+                    <input
+                      type="text"
+                      value={newNoticeTitle}
+                      onChange={(e) => {
+                        setNewNoticeTitle(e.target.value);
+                        setNewNoticeError(null);
+                      }}
+                      placeholder="Ex.: Oferta relâmpago até 22h ou Comunicado oficial"
+                      className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-3 text-xs text-white"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">Mensagem</span>
+                    <textarea
+                      rows={2}
+                      value={newNoticeMessage}
+                      onChange={(e) => {
+                        setNewNoticeMessage(e.target.value);
+                        setNewNoticeError(null);
+                      }}
+                      placeholder="Descreva o alerta ou oferta de forma objetiva..."
+                      className="w-full rounded-lg bg-slate-900 border border-white/15 px-3 py-2 text-xs text-white resize-none"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10.5px] text-slate-400">
+                      Todo aviso entra como <strong className="text-amber-300">Pendente de Aprovação</strong> antes de aparecer no sininho público.
+                    </span>
+                    <button
+                      type="submit"
+                      className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Salvar como Pendente</span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Filtros de status */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {STATUS_TABS.map((t) => {
+                    const count =
+                      t.id === 'todos'
+                        ? cityNotices.length
+                        : cityNotices.filter((n) => n.status === t.id).length;
+                    const active = noticeStatusFilter === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setNoticeStatusFilter(t.id)}
+                        className={[
+                          'h-8 px-3 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                          active
+                            ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
+                            : 'bg-slate-950 border-white/10 text-slate-400 hover:text-white',
+                        ].join(' ')}
+                      >
+                        <span>{t.label}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] tabular-nums">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Lista de avisos */}
+                <div className="space-y-2">
+                  {cityNotices
+                    .filter((n) =>
+                      noticeStatusFilter === 'todos' ? true : n.status === noticeStatusFilter
+                    )
+                    .map((notice) => {
+                      const nMeta = STATUS_META[notice.status];
+                      const linkedStore = notice.storeId
+                        ? state.stores.find((s) => s.id === notice.storeId)
+                        : null;
+                      const storeStillEligible =
+                        notice.type === 'institucional' ||
+                        Boolean(
+                          linkedStore &&
+                            linkedStore.status === 'ativo' &&
+                            (linkedStore.plan ?? linkedStore.planTier ?? 'basico') === 'master'
+                        );
+                      return (
+                        <div
+                          key={notice.id}
+                          className={[
+                            'rounded-xl bg-slate-950/85 border p-3 space-y-2',
+                            notice.status === 'pendente'
+                              ? 'border-amber-400/45'
+                              : notice.status === 'pausado'
+                                ? 'border-rose-500/35 opacity-90'
+                                : 'border-white/10',
+                          ].join(' ')}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span
+                                className={[
+                                  'px-1.5 py-0.5 rounded font-extrabold uppercase',
+                                  notice.type === 'loja_master'
+                                    ? 'bg-amber-400/20 text-amber-300'
+                                    : 'bg-cyan-400/20 text-cyan-300',
+                                ].join(' ')}
+                              >
+                                {notice.type === 'loja_master' ? 'MASTER' : 'OFICIAL'}
+                              </span>
+                              <span
+                                className={[
+                                  'px-1.5 py-0.5 rounded border font-bold whitespace-nowrap',
+                                  nMeta.badgeClass,
+                                ].join(' ')}
+                              >
+                                {nMeta.label}
+                              </span>
+                              {linkedStore && (
+                                <span className="text-slate-300 font-semibold">
+                                  {linkedStore.name}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-slate-500 tabular-nums">
+                              {new Date(notice.createdAt).toLocaleDateString('pt-BR')}
+                            </span>
+                          </div>
+
+                          <div>
+                            <p className="text-xs font-bold text-white">{notice.title}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-300 leading-relaxed">
+                              {notice.message}
+                            </p>
+                          </div>
+
+                          {!storeStillEligible && (
+                            <p className="text-[10.5px] font-semibold text-amber-300">
+                              Loja não elegível no momento (precisa estar Ativa e no Plano Master) — oculto no sininho público.
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                            {notice.status !== 'ativo' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickNoticeStatus(notice.id, 'ativo')}
+                                className="h-7 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Aprovar</span>
+                              </button>
+                            )}
+                            {notice.status !== 'pausado' && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickNoticeStatus(notice.id, 'pausado')}
+                                className="h-7 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <EyeOff className="w-3 h-3" />
+                                <span>Pausar</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteNotice(notice)}
+                              className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-[11px] font-bold text-rose-200 inline-flex items-center gap-1 cursor-pointer ml-auto"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Excluir</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {cityNotices.filter((n) =>
+                    noticeStatusFilter === 'todos' ? true : n.status === noticeStatusFilter
+                  ).length === 0 && (
+                    <p className="py-5 text-center text-xs text-slate-400">
+                      Nenhum aviso cadastrado neste filtro para a cidade selecionada.
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -2403,6 +2828,54 @@ export function AdminPanelModal({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Excluir anúncio</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal de confirmação para exclusão definitiva de aviso */}
+      {pendingDeleteNotice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão do aviso"
+          onClick={() => setPendingDeleteNotice(null)}
+          className="fixed inset-0 z-[985] bg-slate-950/85 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-rose-500/45 shadow-2xl p-5 space-y-4 text-slate-100"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  Excluir aviso definitivamente?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Tem certeza que deseja excluir o aviso{' '}
+                  <strong className="text-white">{pendingDeleteNotice.title}</strong>?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteNotice(null)}
+                className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteNotice}
+                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir aviso</span>
               </button>
             </div>
           </div>

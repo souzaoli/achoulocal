@@ -71,7 +71,7 @@ export function LegalModal({ type, officialContact, onClose }: LegalModalProps) 
   }, [onClose]);
 
   const isPrivacy = type === 'privacy';
-  const email = officialContact.email.trim();
+  const email = officialContact.email.trim() || 'achoulocal2026@gmail.com.br';
   const waDigits = officialContact.whatsappNumber.replace(/\D/g, '');
   const waDisplay = officialContact.whatsappDisplay.trim() || waDigits;
   const waUrl = waDigits

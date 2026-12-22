@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { Calendar, Lock, MessageCircle, Phone, RotateCcw, X } from 'lucide-react';
+import { Calendar, MessageCircle, Phone, RotateCcw, X } from 'lucide-react';
 import { buildPhoneHref, buildWhatsAppLink, hasDirectWhatsApp, type StoreItem } from '../data/stores';
 import {
   DUTY_SIMULATION_PRESETS,
@@ -72,7 +72,6 @@ interface PharmacyTickerBarProps {
   onChangeSimulatedDutyDate?: (isoDate: string | null) => void;
   onSelectDuty?: (entry: PharmacyDutyEntry) => void;
   onFocusStore: (store: StoreItem) => void;
-  onOpenAdmin?: () => void;
 }
 
 function formatIsoShortBr(isoDate: string): string {
@@ -90,7 +89,6 @@ export function PharmacyTickerBar({
   onChangeSimulatedDutyDate,
   onSelectDuty,
   onFocusStore,
-  onOpenAdmin,
 }: PharmacyTickerBarProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const moverRef = useRef<HTMLDivElement | null>(null);
@@ -556,22 +554,6 @@ export function PharmacyTickerBar({
         </div>
       )}
 
-      {onOpenAdmin && (
-        <button
-          type="button"
-          onClick={onOpenAdmin}
-          aria-label="Abrir painel do administrador"
-          title="Painel do Administrador (/admin)"
-          className={[
-            'h-full w-9 sm:w-10 border-l flex items-center justify-center shrink-0 transition-colors cursor-pointer',
-            isDay
-              ? 'bg-[#1E40AF] hover:bg-[#1E3A8A] border-blue-300/30 text-blue-100 hover:text-white'
-              : 'bg-[#062238] hover:bg-[#0B3352] border-cyan-400/25 text-cyan-300/75 hover:text-[#00D2FF]',
-          ].join(' ')}
-        >
-          <Lock className="w-3.5 h-3.5" />
-        </button>
-      )}
     </aside>
   );
 }
