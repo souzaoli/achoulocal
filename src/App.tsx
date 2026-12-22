@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, MessageCircle, X } from 'lucide-react';
+import { Calendar, Lock, MessageCircle, X } from 'lucide-react';
 import {
   DEFAULT_CITY_SLUG,
   buildCitiesBySlug,
@@ -30,8 +30,9 @@ import {
 } from './components/AchouLocalHeader';
 import { AdBannersStrip } from './components/AdBannersStrip';
 import { AdminPanelModal } from './components/AdminPanelModal';
-import { AstolfoMap } from './components/AstolfoMap';
+import { AstolfoMap, type MapEventFocusTarget } from './components/AstolfoMap';
 import { CidadeEmImplantacaoCard } from './components/CidadeEmImplantacaoCard';
+import { CityEventsDrawer, EventSubmitModal } from './components/CityEventsPanel';
 import {
   LegalFooterBar,
   LegalModal,
@@ -47,11 +48,14 @@ import {
   type CityWeatherSnapshot,
 } from './services/weather';
 import {
+  isEventActiveAndNotExpired,
   loadAchouLocalState,
   resetAchouLocalState,
   saveAchouLocalState,
   slugifyText,
+  sortEventsForPublic,
   type AchouLocalState,
+  type CityEvent,
   type CityRecord,
   type ManagedStoreItem,
 } from './services/achouLocalStore';
@@ -121,6 +125,8 @@ export default function App() {
   });
   const [lockedPreviewStore, setLockedPreviewStore] = useState<StoreItem | null>(null);
   const [legalModalType, setLegalModalType] = useState<LegalModalType | null>(null);
+  const [eventSubmitModalOpen, setEventSubmitModalOpen] = useState<boolean>(false);
+  const [eventFocus, setEventFocus] = useState<MapEventFocusTarget | null>(null);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') return 'auto';
@@ -210,12 +216,19 @@ export default function App() {
   );
   // Seletor temporário de teste (desligado por padrão, não persistido)
   const [simulatedDutyDate, setSimulatedDutyDate] = useState<string | null>(null);
+  // Relógio local para autoexpiração de eventos encerrados sem recarregar a página
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     const refreshDuty = () => setTodayDuty(getTodayPharmacyDuty());
     refreshDuty();
     const intervalId = window.setInterval(refreshDuty, 15 * 60 * 1000);
     return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    const tick = window.setInterval(() => setNowMs(Date.now()), 60 * 1000);
+    return () => window.clearInterval(tick);
   }, []);
 
   const effectiveDuty = useMemo(
@@ -298,10 +311,22 @@ export default function App() {
     return items;
   }, [activeCity.slug, activeCityDuty, appState.notices, appState.stores, isCityInImplantation]);
 
+  const activeCityEvents = useMemo(() => {
+    const valid = (appState.events ?? []).filter(
+      (ev) =>
+        ev.city_slug === activeCity.slug && isEventActiveAndNotExpired(ev, nowMs)
+    );
+    return sortEventsForPublic(valid, appState.stores);
+  }, [appState.events, appState.stores, activeCity.slug, nowMs]);
+
   const filteredStores = useMemo(() => {
     return cityStores.filter((store) => {
       const isDutyToday = Boolean(activeCityDuty?.storeId && store.id === activeCityDuty.storeId);
-      if (selectedCategory !== 'Todas' && store.category !== selectedCategory) {
+      if (
+        selectedCategory !== 'Todas' &&
+        selectedCategory !== 'Eventos' &&
+        store.category !== selectedCategory
+      ) {
         return false;
       }
       if (onlyOpenNow && !isDutyToday && !isStoreOpenNow(store)) {
@@ -312,7 +337,9 @@ export default function App() {
   }, [cityStores, selectedCategory, onlyOpenNow, activeCityDuty]);
 
   const activeFilterIds = useMemo(() => {
-    if (selectedCategory === 'Todas' && !onlyOpenNow) return null;
+    if ((selectedCategory === 'Todas' || selectedCategory === 'Eventos') && !onlyOpenNow) {
+      return null;
+    }
     return new Set(filteredStores.map((s) => s.id));
   }, [filteredStores, selectedCategory, onlyOpenNow]);
 
@@ -396,6 +423,38 @@ export default function App() {
       }));
     },
     [handleUpdateAppState]
+  );
+
+  // Qualquer evento enviado pelo formulário público entra sempre como Pendente de Aprovação
+  const handleSubmitPendingEvent = useCallback(
+    (event: CityEvent) => {
+      handleUpdateAppState((prev) => ({
+        ...prev,
+        events: [{ ...event, status: 'pendente' }, ...(prev.events ?? [])],
+      }));
+    },
+    [handleUpdateAppState]
+  );
+
+  const handleViewEventOnMap = useCallback(
+    (event: CityEvent) => {
+      setSelectedCategory('Todas');
+      setDrawerExpanded(false);
+      if (event.storeId && cityStores.some((s) => s.id === event.storeId)) {
+        setSelectedStoreId(event.storeId);
+        setEventFocus(null);
+        return;
+      }
+      setSelectedStoreId(null);
+      setEventFocus((prev) => ({
+        lat: event.lat,
+        lng: event.lng,
+        address: event.location,
+        label: event.title,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [cityStores]
   );
 
   // SEO automático (<title>, <meta name="description"> e JSON-LD LocalBusiness / WebApplication)
@@ -658,6 +717,10 @@ export default function App() {
 
   function handleSelectCategory(category: FilterCategory) {
     setSelectedCategory(category);
+    if (category === 'Eventos') {
+      setDrawerExpanded(false);
+      return;
+    }
     const nextList =
       category === 'Todas'
         ? cityStores
@@ -837,6 +900,7 @@ export default function App() {
 
               {CATEGORIES.map((category) => {
                 const isActive = selectedCategory === category;
+                const isEvents = category === 'Eventos';
                 return (
                   <button
                     key={category}
@@ -844,7 +908,7 @@ export default function App() {
                     onClick={() => handleSelectCategory(category)}
                     aria-pressed={isActive}
                     className={[
-                      'min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer',
+                      'min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5',
                       isActive
                         ? effectiveIsDay
                           ? 'bg-[#0284C7] text-white shadow-sm'
@@ -854,7 +918,8 @@ export default function App() {
                           : 'bg-slate-800/80 text-slate-100 border border-white/15 hover:bg-slate-700 hover:text-white',
                     ].join(' ')}
                   >
-                    {category}
+                    {isEvents && <Calendar className="w-3.5 h-3.5 shrink-0 opacity-85" />}
+                    <span>{category}</span>
                   </button>
                 );
               })}
@@ -888,7 +953,7 @@ export default function App() {
         />
       )}
 
-      {/* Mapa Vetorial 3D (Google Maps JavaScript API + Geocoding reverso para o bairro) */}
+      {/* Mapa Vetorial 3D sempre montado com gaveta de Eventos sobreposta */}
       <AstolfoMap
         city={activeCity}
         cities={cities}
@@ -944,6 +1009,7 @@ export default function App() {
         themeMode={themeMode}
         onCycleTheme={handleCycleTheme}
         onWeatherChange={handleWeatherChange}
+        eventFocus={eventFocus}
         implantationOverlay={
           isCityInImplantation ? (
             <CidadeEmImplantacaoCard
@@ -954,6 +1020,20 @@ export default function App() {
                 manualCityOverrideRef.current = true;
                 handleSelectCity(slug, true);
               }}
+            />
+          ) : undefined
+        }
+        eventsOverlay={
+          !isCityInImplantation && selectedCategory === 'Eventos' ? (
+            <CityEventsDrawer
+              cityName={activeCity.nome}
+              events={activeCityEvents}
+              stores={cityStores}
+              officialWhatsappNumber={appState.officialContact.whatsappNumber}
+              isDay={effectiveIsDay}
+              onClose={() => setSelectedCategory('Todas')}
+              onViewEventOnMap={handleViewEventOnMap}
+              onOpenSubmitModal={() => setEventSubmitModalOpen(true)}
             />
           ) : undefined
         }
@@ -1092,6 +1172,18 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {eventSubmitModalOpen && (
+        <EventSubmitModal
+          citySlug={activeCity.slug}
+          cityName={activeCity.nome}
+          cityStores={cityStores}
+          officialWhatsappNumber={appState.officialContact.whatsappNumber}
+          isDay={effectiveIsDay}
+          onSubmitPendingEvent={handleSubmitPendingEvent}
+          onClose={() => setEventSubmitModalOpen(false)}
+        />
       )}
 
       {legalModalType && (

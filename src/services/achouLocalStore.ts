@@ -168,6 +168,62 @@ export interface CityNotice {
   status: NoticeApprovalStatus;
 }
 
+export type EventApprovalStatus = 'pendente' | 'ativo' | 'pausado';
+
+export interface CityEvent {
+  id: string;
+  city_slug: string;
+  title: string;
+  startDateTime: string;
+  endDateTime: string;
+  location: string;
+  description: string;
+  imageUrl?: string;
+  whatsappNumber?: string;
+  storeId?: string;
+  lat?: number;
+  lng?: number;
+  isFeatured?: boolean;
+  createdAt: string;
+  status: EventApprovalStatus;
+}
+
+export function isEventActiveAndNotExpired(
+  event: CityEvent,
+  nowMs: number = Date.now()
+): boolean {
+  if (event.status !== 'ativo') return false;
+  const endMs = Date.parse(event.endDateTime);
+  return Number.isFinite(endMs) && endMs > nowMs;
+}
+
+export function isEventHighlighted(
+  event: CityEvent,
+  stores: ManagedStoreItem[]
+): boolean {
+  if (event.isFeatured) return true;
+  if (!event.storeId) return false;
+  const linked = stores.find((s) => s.id === event.storeId);
+  if (!linked || linked.status !== 'ativo') return false;
+  return (linked.plan ?? linked.planTier ?? 'basico') === 'master';
+}
+
+export function sortEventsForPublic(
+  events: CityEvent[],
+  stores: ManagedStoreItem[]
+): CityEvent[] {
+  return [...events].sort((a, b) => {
+    const aHighlight = isEventHighlighted(a, stores) ? 1 : 0;
+    const bHighlight = isEventHighlighted(b, stores) ? 1 : 0;
+    if (aHighlight !== bHighlight) return bHighlight - aHighlight;
+    const aStart = Date.parse(a.startDateTime);
+    const bStart = Date.parse(b.startDateTime);
+    const safeA = Number.isFinite(aStart) ? aStart : Number.MAX_SAFE_INTEGER;
+    const safeB = Number.isFinite(bStart) ? bStart : Number.MAX_SAFE_INTEGER;
+    return safeA - safeB;
+  });
+}
+
 export interface AchouLocalState {
   cities: CityRecord[];
   stores: ManagedStoreItem[];
@@ -175,6 +231,7 @@ export interface AchouLocalState {
   utilityBars: Record<string, UtilityBarConfig>;
   officialContact: OfficialContactConfig;
   notices: CityNotice[];
+  events: CityEvent[];
 }
 
 const STATE_STORAGE_KEY = 'achou_local_data_v1';
@@ -295,6 +352,7 @@ export function buildDefaultState(): AchouLocalState {
     utilityBars,
     officialContact: { ...DEFAULT_OFFICIAL_CONTACT },
     notices: [],
+    events: [],
   };
 }
 
@@ -540,7 +598,49 @@ export function loadAchouLocalState(): AchouLocalState {
           }))
       : [];
 
-    return { cities, stores, banners, utilityBars, officialContact, notices };
+    const events: CityEvent[] = Array.isArray(parsed.events)
+      ? parsed.events
+          .filter(
+            (ev): ev is CityEvent =>
+              Boolean(ev) &&
+              typeof ev === 'object' &&
+              typeof ev.id === 'string' &&
+              typeof ev.city_slug === 'string' &&
+              typeof ev.title === 'string' &&
+              typeof ev.startDateTime === 'string' &&
+              typeof ev.endDateTime === 'string'
+          )
+          .map((ev): CityEvent => ({
+            ...ev,
+            location: typeof ev.location === 'string' ? ev.location : '',
+            description: typeof ev.description === 'string' ? ev.description : '',
+            imageUrl:
+              typeof ev.imageUrl === 'string' && ev.imageUrl.trim()
+                ? ev.imageUrl.trim()
+                : undefined,
+            whatsappNumber:
+              typeof ev.whatsappNumber === 'string' && ev.whatsappNumber.replace(/\D/g, '')
+                ? normalizeWhatsappDigits(ev.whatsappNumber)
+                : undefined,
+            storeId:
+              typeof ev.storeId === 'string' && ev.storeId.trim()
+                ? ev.storeId.trim()
+                : undefined,
+            lat: typeof ev.lat === 'number' && Number.isFinite(ev.lat) ? ev.lat : undefined,
+            lng: typeof ev.lng === 'number' && Number.isFinite(ev.lng) ? ev.lng : undefined,
+            isFeatured: Boolean(ev.isFeatured),
+            status:
+              ev.status === 'pendente' || ev.status === 'pausado' || ev.status === 'ativo'
+                ? ev.status
+                : 'pendente',
+            createdAt:
+              typeof ev.createdAt === 'string' && ev.createdAt
+                ? ev.createdAt
+                : new Date().toISOString(),
+          }))
+      : [];
+
+    return { cities, stores, banners, utilityBars, officialContact, notices, events };
   } catch {
     return defaults;
   }

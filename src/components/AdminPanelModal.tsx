@@ -44,9 +44,11 @@ import {
   signOutAdmin,
   type AchouLocalState,
   type BannerApprovalStatus,
+  type CityEvent,
   type CityNotice,
   type CityRecord,
   type CityStatus,
+  type EventApprovalStatus,
   type HighlightBadge,
   type ManagedBanner,
   type ManagedStoreItem,
@@ -63,6 +65,7 @@ import {
 } from '../utils/mediaUpload';
 import { buildStoreMapRedirectUrl, generateStoreSeo } from '../utils/seo';
 import { CitySkylineSvg } from './AchouLocalHeader';
+import { EventCardView } from './CityEventsPanel';
 import {
   IbgeCityImplantForm,
   type ValidatedIbgeCityPayload,
@@ -81,7 +84,14 @@ interface AdminPanelModalProps {
   onClose: () => void;
 }
 
-type AdminTab = 'cidades' | 'lojas' | 'destaques' | 'seo' | 'contato' | 'avisos';
+type AdminTab =
+  | 'cidades'
+  | 'lojas'
+  | 'destaques'
+  | 'seo'
+  | 'contato'
+  | 'avisos'
+  | 'eventos';
 type StatusFilterValue = 'todos' | StoreApprovalStatus;
 
 const STATUS_TABS: { id: StatusFilterValue; label: string }[] = [
@@ -169,6 +179,32 @@ export function AdminPanelModal({
   const [newNoticeError, setNewNoticeError] = useState<string | null>(null);
   const [pendingDeleteNotice, setPendingDeleteNotice] = useState<CityNotice | null>(null);
 
+  // Estado Etapa 7 — Eventos da Cidade (com prévia ao vivo, edição e autoexpiração)
+  const [eventStatusFilter, setEventStatusFilter] = useState<'todos' | EventApprovalStatus>('todos');
+  const [newEventTitle, setNewEventTitle] = useState('');
+  const [newEventStart, setNewEventStart] = useState('');
+  const [newEventEnd, setNewEventEnd] = useState('');
+  const [newEventLocation, setNewEventLocation] = useState('');
+  const [newEventStoreId, setNewEventStoreId] = useState('');
+  const [newEventDescription, setNewEventDescription] = useState('');
+  const [newEventWhatsapp, setNewEventWhatsapp] = useState('');
+  const [newEventImage, setNewEventImage] = useState('');
+  const [newEventFeatured, setNewEventFeatured] = useState(false);
+  const [newEventError, setNewEventError] = useState<string | null>(null);
+  const [pendingDeleteEvent, setPendingDeleteEvent] = useState<CityEvent | null>(null);
+  const [editingEvent, setEditingEvent] = useState<CityEvent | null>(null);
+  const [editEventTitle, setEditEventTitle] = useState('');
+  const [editEventStart, setEditEventStart] = useState('');
+  const [editEventEnd, setEditEventEnd] = useState('');
+  const [editEventLocation, setEditEventLocation] = useState('');
+  const [editEventStoreId, setEditEventStoreId] = useState('');
+  const [editEventDescription, setEditEventDescription] = useState('');
+  const [editEventWhatsapp, setEditEventWhatsapp] = useState('');
+  const [editEventImage, setEditEventImage] = useState('');
+  const [editEventFeatured, setEditEventFeatured] = useState(false);
+  const [editEventStatus, setEditEventStatus] = useState<EventApprovalStatus>('pendente');
+  const [editEventError, setEditEventError] = useState<string | null>(null);
+
   // Estado Etapa 3 — Destaques & Barra Inferior
   const [bannerStatusFilter, setBannerStatusFilter] = useState<'todos' | BannerApprovalStatus>('todos');
   const [addingBanner, setAddingBanner] = useState(false);
@@ -246,6 +282,12 @@ export function AdminPanelModal({
       .filter((n) => n.city_slug === targetUtilityCitySlug)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [state.notices, targetUtilityCitySlug]);
+
+  const cityEvents = useMemo(() => {
+    return (state.events ?? [])
+      .filter((ev) => ev.city_slug === targetUtilityCitySlug)
+      .sort((a, b) => b.startDateTime.localeCompare(a.startDateTime));
+  }, [state.events, targetUtilityCitySlug]);
 
   const cityUtilityConfig = state.utilityBars[targetUtilityCitySlug] ?? {
     title: 'FARMÁCIAS',
@@ -454,6 +496,240 @@ export function AdminPanelModal({
       notices: prev.notices.filter((n) => n.id !== deleteId),
     }));
     setPendingDeleteNotice(null);
+  }
+
+  async function handleNewEventImageUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setNewEventError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 720,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setNewEventError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setNewEventImage(res.dataUrl);
+  }
+
+  function toDatetimeLocalValue(iso: string): string {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+
+  function handleCreateEvent(e: FormEvent) {
+    e.preventDefault();
+    setNewEventError(null);
+
+    const linkedStore = storesInTargetCity.find((s) => s.id === newEventStoreId);
+    const title = newEventTitle.trim();
+    const location = newEventLocation.trim() || linkedStore?.address || '';
+    const description = newEventDescription.trim();
+
+    if (!title) {
+      setNewEventError('Informe o título do evento.');
+      return;
+    }
+    if (!newEventStart) {
+      setNewEventError('Informe a data e hora de início do evento.');
+      return;
+    }
+    if (!newEventEnd) {
+      setNewEventError('Informe a data e hora de término para a autoexpiração do evento.');
+      return;
+    }
+
+    const startMs = Date.parse(newEventStart);
+    const endMs = Date.parse(newEventEnd);
+    const nowMs = Date.now();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      setNewEventError('Datas inválidas. Selecione início e término válidos.');
+      return;
+    }
+    if (startMs < nowMs - 60 * 1000) {
+      setNewEventError('A data de início não pode estar no passado.');
+      return;
+    }
+    if (endMs <= nowMs) {
+      setNewEventError('A data e hora de término devem ser futuras.');
+      return;
+    }
+    if (endMs <= startMs) {
+      setNewEventError('A data/hora de término deve ser posterior ao início do evento.');
+      return;
+    }
+    if (!location) {
+      setNewEventError('Informe o local/endereço ou vincule um estabelecimento do mapa.');
+      return;
+    }
+
+    const normalizedWa = newEventWhatsapp.trim()
+      ? normalizeWhatsappDigits(newEventWhatsapp)
+      : '';
+    if (newEventWhatsapp.trim() && (normalizedWa.length < 10 || normalizedWa.length > 15)) {
+      setNewEventError('Informe um WhatsApp válido com DDD (ex.: 32999990000) ou deixe em branco.');
+      return;
+    }
+
+    const newEvent: CityEvent = {
+      id: `event-${Date.now()}`,
+      city_slug: targetUtilityCitySlug,
+      title,
+      startDateTime: new Date(startMs).toISOString(),
+      endDateTime: new Date(endMs).toISOString(),
+      location,
+      description,
+      imageUrl: newEventImage.trim() || undefined,
+      whatsappNumber: normalizedWa || undefined,
+      storeId: linkedStore?.id || undefined,
+      lat: linkedStore?.lat,
+      lng: linkedStore?.lng,
+      isFeatured: newEventFeatured,
+      createdAt: new Date().toISOString(),
+      status: 'pendente',
+    };
+
+    onUpdateState((prev) => ({
+      ...prev,
+      events: [newEvent, ...(prev.events ?? [])],
+    }));
+
+    setNewEventTitle('');
+    setNewEventStart('');
+    setNewEventEnd('');
+    setNewEventLocation('');
+    setNewEventStoreId('');
+    setNewEventDescription('');
+    setNewEventWhatsapp('');
+    setNewEventImage('');
+    setNewEventFeatured(false);
+    setEventStatusFilter('pendente');
+  }
+
+  function handleQuickEventStatus(eventId: string, nextStatus: EventApprovalStatus) {
+    onUpdateState((prev) => ({
+      ...prev,
+      events: (prev.events ?? []).map((ev) =>
+        ev.id === eventId ? { ...ev, status: nextStatus } : ev
+      ),
+    }));
+  }
+
+  function handleToggleEventFeatured(eventId: string) {
+    onUpdateState((prev) => ({
+      ...prev,
+      events: (prev.events ?? []).map((ev) =>
+        ev.id === eventId ? { ...ev, isFeatured: !ev.isFeatured } : ev
+      ),
+    }));
+  }
+
+  function openEditEvent(ev: CityEvent) {
+    setEditingEvent(ev);
+    setEditEventTitle(ev.title);
+    setEditEventStart(toDatetimeLocalValue(ev.startDateTime));
+    setEditEventEnd(toDatetimeLocalValue(ev.endDateTime));
+    setEditEventLocation(ev.location);
+    setEditEventStoreId(ev.storeId ?? '');
+    setEditEventDescription(ev.description);
+    setEditEventWhatsapp(ev.whatsappNumber ?? '');
+    setEditEventImage(ev.imageUrl ?? '');
+    setEditEventFeatured(Boolean(ev.isFeatured));
+    setEditEventStatus(ev.status);
+    setEditEventError(null);
+  }
+
+  async function handleEditEventImageUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setEditEventError(null);
+    const res = await validateAndCompressImage(file, {
+      maxWidth: 1280,
+      maxHeight: 720,
+      quality: 0.8,
+    });
+    if (!res.ok || !res.dataUrl) {
+      setEditEventError(res.error ?? 'Imagem inválida.');
+      return;
+    }
+    setEditEventImage(res.dataUrl);
+  }
+
+  function handleSaveEditedEvent(e: FormEvent) {
+    e.preventDefault();
+    if (!editingEvent) return;
+    setEditEventError(null);
+
+    const linkedStore = storesInTargetCity.find((s) => s.id === editEventStoreId);
+    const title = editEventTitle.trim();
+    const location = editEventLocation.trim() || linkedStore?.address || '';
+    const startMs = Date.parse(editEventStart);
+    const endMs = Date.parse(editEventEnd);
+
+    if (!title) {
+      setEditEventError('Informe o título do evento.');
+      return;
+    }
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      setEditEventError('Selecione datas e horários válidos.');
+      return;
+    }
+    if (endMs <= startMs) {
+      setEditEventError('A data e hora de término devem ser posteriores ao início.');
+      return;
+    }
+    if (!location) {
+      setEditEventError('Informe o local/endereço do evento.');
+      return;
+    }
+
+    const normalizedWa = editEventWhatsapp.trim()
+      ? normalizeWhatsappDigits(editEventWhatsapp)
+      : '';
+    if (editEventWhatsapp.trim() && (normalizedWa.length < 10 || normalizedWa.length > 15)) {
+      setEditEventError('Informe um WhatsApp válido com DDD ou deixe em branco.');
+      return;
+    }
+
+    onUpdateState((prev) => ({
+      ...prev,
+      events: (prev.events ?? []).map((ev) =>
+        ev.id === editingEvent.id
+          ? {
+              ...ev,
+              title,
+              startDateTime: new Date(startMs).toISOString(),
+              endDateTime: new Date(endMs).toISOString(),
+              location,
+              description: editEventDescription.trim(),
+              imageUrl: editEventImage.trim() || undefined,
+              whatsappNumber: normalizedWa || undefined,
+              storeId: linkedStore?.id || undefined,
+              lat: linkedStore ? linkedStore.lat : ev.storeId ? undefined : ev.lat,
+              lng: linkedStore ? linkedStore.lng : ev.storeId ? undefined : ev.lng,
+              isFeatured: editEventFeatured,
+              status: editEventStatus,
+            }
+          : ev
+      ),
+    }));
+    setEditingEvent(null);
+  }
+
+  function handleConfirmDeleteEvent() {
+    if (!pendingDeleteEvent) return;
+    const deleteId = pendingDeleteEvent.id;
+    onUpdateState((prev) => ({
+      ...prev,
+      events: (prev.events ?? []).filter((ev) => ev.id !== deleteId),
+    }));
+    setPendingDeleteEvent(null);
   }
 
   function handleConfirmDeleteStore() {
@@ -896,6 +1172,7 @@ export function AdminPanelModal({
               { id: 'seo', label: '4. SEO & eDirectory', icon: Globe },
               { id: 'contato', label: '5. Contato Oficial', icon: ShieldCheck },
               { id: 'avisos', label: '6. Avisos (Master)', icon: Bell },
+              { id: 'eventos', label: '7. Eventos', icon: Calendar },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -2659,6 +2936,433 @@ export function AdminPanelModal({
               </div>
             </div>
           )}
+
+          {/* ETAPA 7 – EVENTOS DA CIDADE (COM PRÉVIA AO VIVO, EDIÇÃO E AUTOEXPIRAÇÃO) */}
+          {activeTab === 'eventos' && (() => {
+            const targetCityName =
+              state.cities.find((c) => c.slug === targetUtilityCitySlug)?.nome ??
+              targetUtilityCitySlug;
+            const newLinkedStore = storesInTargetCity.find((s) => s.id === newEventStoreId);
+            return (
+              <div className="space-y-4 max-w-5xl">
+                <div className="rounded-2xl bg-slate-900/90 border border-cyan-400/35 p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                        <Calendar className="w-5 h-5 text-[#00D2FF]" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-white">
+                          Eventos — {targetCityName}
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">
+                          Confira a prévia real antes de publicar, marque <strong className="text-amber-300">Destaque no topo</strong>, teste o WhatsApp e edite qualquer dado. Eventos com data/hora de término vencida saem do ar automaticamente.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleCreateEvent}
+                    className="rounded-xl bg-slate-950/75 border border-white/10 p-3.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
+                  >
+                    <div className="lg:col-span-7 space-y-3">
+                      <p className="text-xs font-bold text-white">Cadastrar novo evento</p>
+
+                      <p className="rounded-lg bg-slate-900/90 border border-cyan-400/20 px-3 py-2 text-[10.5px] leading-relaxed text-slate-300">
+                        {MEDIA_GUIDANCE_NOTICE}
+                      </p>
+
+                      {newEventError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-[11px] font-semibold text-rose-200"
+                        >
+                          {newEventError}
+                        </div>
+                      )}
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          Título do evento *
+                        </span>
+                        <input
+                          type="text"
+                          value={newEventTitle}
+                          onChange={(e) => {
+                            setNewEventTitle(e.target.value);
+                            setNewEventError(null);
+                          }}
+                          placeholder="Ex.: Feira de Artesanato na Praça"
+                          className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-3 text-xs text-white"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            Data e hora de início *
+                          </span>
+                          <input
+                            type="datetime-local"
+                            value={newEventStart}
+                            onChange={(e) => {
+                              setNewEventStart(e.target.value);
+                              setNewEventError(null);
+                            }}
+                            className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-2.5 text-xs text-white"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-semibold text-cyan-200">
+                            Data e hora de término (autoexpiração) *
+                          </span>
+                          <input
+                            type="datetime-local"
+                            value={newEventEnd}
+                            onChange={(e) => {
+                              setNewEventEnd(e.target.value);
+                              setNewEventError(null);
+                            }}
+                            className="w-full h-9 rounded-lg bg-slate-900 border border-cyan-400/40 px-2.5 text-xs text-white"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            Estabelecimento do mapa (opcional)
+                          </span>
+                          <select
+                            value={newEventStoreId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setNewEventStoreId(nextId);
+                              const found = storesInTargetCity.find((s) => s.id === nextId);
+                              if (found && !newEventLocation.trim()) {
+                                setNewEventLocation(found.address);
+                              }
+                              setNewEventError(null);
+                            }}
+                            className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-2.5 text-xs text-white"
+                          >
+                            <option value="">Outro endereço da cidade</option>
+                            {storesInTargetCity.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="block space-y-1">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            WhatsApp de contato (opcional)
+                          </span>
+                          <input
+                            type="tel"
+                            value={newEventWhatsapp}
+                            onChange={(e) => {
+                              setNewEventWhatsapp(e.target.value);
+                              setNewEventError(null);
+                            }}
+                            placeholder="Ex.: 32999990000"
+                            className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-3 text-xs text-white"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          Endereço / local *
+                        </span>
+                        <input
+                          type="text"
+                          value={newEventLocation}
+                          onChange={(e) => {
+                            setNewEventLocation(e.target.value);
+                            setNewEventError(null);
+                          }}
+                          placeholder="Ex.: Praça Governador Valadares, Centro"
+                          className="w-full h-9 rounded-lg bg-slate-900 border border-white/15 px-3 text-xs text-white"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-semibold text-slate-300">
+                          Descrição
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={newEventDescription}
+                          onChange={(e) => {
+                            setNewEventDescription(e.target.value);
+                            setNewEventError(null);
+                          }}
+                          placeholder="Informações, atrações, entrada gratuita ou valores..."
+                          className="w-full rounded-lg bg-slate-900 border border-white/15 px-3 py-2 text-xs text-white resize-none"
+                        />
+                      </label>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/35 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer">
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span>Foto / Banner (JPG, PNG ou WebP até 2 MB)</span>
+                          <input
+                            type="file"
+                            accept={IMAGE_ACCEPT_ATTR}
+                            onChange={(e) => void handleNewEventImageUpload(e)}
+                            className="sr-only"
+                          />
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={newEventFeatured}
+                            onChange={(e) => setNewEventFeatured(e.target.checked)}
+                            className="w-4 h-4 accent-amber-400"
+                          />
+                          <span>Destaque no topo</span>
+                        </label>
+                      </div>
+
+                      {newEventImage.trim() && (
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={newEventImage.trim()}
+                            alt="Prévia do evento"
+                            className="h-9 w-16 rounded-md object-cover border border-white/15"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setNewEventImage('')}
+                            className="text-[11px] font-semibold text-rose-300 hover:text-rose-200 cursor-pointer"
+                          >
+                            Remover foto
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-[10.5px] text-slate-400">
+                          Novos eventos entram como{' '}
+                          <strong className="text-amber-300">Pendente de Aprovação</strong>.
+                        </span>
+                        <button
+                          type="submit"
+                          className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Salvar como Pendente</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-5 space-y-2">
+                      <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#00D2FF]">
+                        Prévia de como ficará no app
+                      </p>
+                      <EventCardView
+                        data={{
+                          title: newEventTitle,
+                          startDateTime: newEventStart,
+                          endDateTime: newEventEnd,
+                          location: newEventLocation,
+                          description: newEventDescription,
+                          imageUrl: newEventImage,
+                          whatsappNumber: newEventWhatsapp,
+                          storeName: newLinkedStore?.name,
+                          highlighted:
+                            newEventFeatured ||
+                            Boolean(
+                              newLinkedStore &&
+                                (newLinkedStore.plan ?? newLinkedStore.planTier ?? 'basico') ===
+                                  'master'
+                            ),
+                        }}
+                        cityName={targetCityName}
+                        officialWhatsappNumber={state.officialContact.whatsappNumber}
+                        isDay={false}
+                        isPreview
+                      />
+                    </div>
+                  </form>
+
+                  {/* Filtros de status */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {STATUS_TABS.map((t) => {
+                      const count =
+                        t.id === 'todos'
+                          ? cityEvents.length
+                          : cityEvents.filter((ev) => ev.status === t.id).length;
+                      const active = eventStatusFilter === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setEventStatusFilter(t.id)}
+                          className={[
+                            'h-8 px-3 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                            active
+                              ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
+                              : 'bg-slate-950 border-white/10 text-slate-400 hover:text-white',
+                          ].join(' ')}
+                        >
+                          <span>{t.label}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] tabular-nums">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Lista de eventos com prévia real */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {cityEvents
+                      .filter((ev) =>
+                        eventStatusFilter === 'todos' ? true : ev.status === eventStatusFilter
+                      )
+                      .map((ev) => {
+                        const evMeta = STATUS_META[ev.status];
+                        const endMs = Date.parse(ev.endDateTime);
+                        const isExpired = Number.isFinite(endMs) && endMs <= Date.now();
+                        const linkedStore = ev.storeId
+                          ? state.stores.find((s) => s.id === ev.storeId)
+                          : undefined;
+                        const isMasterLinked = Boolean(
+                          linkedStore &&
+                            linkedStore.status === 'ativo' &&
+                            (linkedStore.plan ?? linkedStore.planTier ?? 'basico') === 'master'
+                        );
+
+                        return (
+                          <div
+                            key={ev.id}
+                            className={[
+                              'rounded-2xl bg-slate-950/85 border p-3 space-y-2.5 flex flex-col',
+                              isExpired
+                                ? 'border-slate-600/50 opacity-85'
+                                : ev.status === 'pendente'
+                                  ? 'border-amber-400/45'
+                                  : ev.status === 'pausado'
+                                    ? 'border-rose-500/35 opacity-90'
+                                    : 'border-white/10',
+                            ].join(' ')}
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span
+                                className={[
+                                  'px-1.5 py-0.5 rounded border font-bold whitespace-nowrap',
+                                  evMeta.badgeClass,
+                                ].join(' ')}
+                              >
+                                {evMeta.label}
+                              </span>
+                              {ev.isFeatured && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-200 font-bold whitespace-nowrap">
+                                  Destaque no topo
+                                </span>
+                              )}
+                              {isExpired && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-700/80 border border-slate-500/60 text-slate-200 font-bold whitespace-nowrap">
+                                  Encerrado — oculto
+                                </span>
+                              )}
+                            </div>
+
+                            <EventCardView
+                              data={{
+                                title: ev.title,
+                                startDateTime: ev.startDateTime,
+                                endDateTime: ev.endDateTime,
+                                location: ev.location,
+                                description: ev.description,
+                                imageUrl: ev.imageUrl,
+                                whatsappNumber: ev.whatsappNumber,
+                                storeName: linkedStore?.name,
+                                highlighted: Boolean(ev.isFeatured || isMasterLinked),
+                              }}
+                              cityName={targetCityName}
+                              officialWhatsappNumber={state.officialContact.whatsappNumber}
+                              isDay={false}
+                              isPreview
+                            />
+
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 mt-auto border-t border-white/10">
+                              <button
+                                type="button"
+                                onClick={() => openEditEvent(ev)}
+                                className="h-7 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/35 text-[11px] font-bold text-cyan-200 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Editar</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleToggleEventFeatured(ev.id)}
+                                className={[
+                                  'h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer',
+                                  ev.isFeatured
+                                    ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                                    : 'bg-slate-800/80 border-white/15 text-slate-300 hover:text-white',
+                                ].join(' ')}
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                <span>{ev.isFeatured ? 'Remover destaque' : 'Destacar'}</span>
+                              </button>
+
+                              {ev.status !== 'ativo' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickEventStatus(ev.id, 'ativo')}
+                                  className="h-7 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>Aprovar</span>
+                                </button>
+                              )}
+
+                              {ev.status !== 'pausado' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickEventStatus(ev.id, 'pausado')}
+                                  className="h-7 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <EyeOff className="w-3 h-3" />
+                                  <span>Pausar</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setPendingDeleteEvent(ev)}
+                                className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-[11px] font-bold text-rose-200 inline-flex items-center gap-1 cursor-pointer ml-auto"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Excluir</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+
+                  {cityEvents.filter((ev) =>
+                    eventStatusFilter === 'todos' ? true : ev.status === eventStatusFilter
+                  ).length === 0 && (
+                    <p className="py-5 text-center text-xs text-slate-400">
+                      Nenhum evento cadastrado neste filtro para a cidade selecionada.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer */}
@@ -2992,6 +3696,284 @@ export function AdminPanelModal({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Excluir aviso</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de edição de evento com prévia ao vivo */}
+      {editingEvent && (() => {
+        const editCityName =
+          state.cities.find((c) => c.slug === editingEvent.city_slug)?.nome ??
+          editingEvent.city_slug;
+        const editLinkedStore = storesInTargetCity.find((s) => s.id === editEventStoreId);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Editar evento"
+            onClick={() => setEditingEvent(null)}
+            className="fixed inset-0 z-[982] bg-slate-950/85 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center"
+          >
+            <form
+              onSubmit={handleSaveEditedEvent}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl max-h-[90dvh] rounded-2xl bg-[#0B1322] border border-cyan-400/35 shadow-2xl flex flex-col overflow-hidden text-slate-100"
+            >
+              <div className="shrink-0 px-4 sm:px-5 py-3.5 bg-[#0F172A] border-b border-white/10 flex items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                  Editar Evento
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingEvent(null)}
+                  aria-label="Fechar edição de evento"
+                  className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <div className="lg:col-span-7 space-y-3">
+                  {editEventError && (
+                    <div
+                      role="alert"
+                      className="rounded-lg bg-rose-500/15 border border-rose-400/45 px-3 py-2 text-xs font-semibold text-rose-200"
+                    >
+                      {editEventError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-300">Status</span>
+                      <select
+                        value={editEventStatus}
+                        onChange={(e) =>
+                          setEditEventStatus(e.target.value as EventApprovalStatus)
+                        }
+                        className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                      >
+                        <option value="ativo">Ativo</option>
+                        <option value="pendente">Pendente de Aprovação</option>
+                        <option value="pausado">Pausado / Bloqueado</option>
+                      </select>
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-200 sm:pt-5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editEventFeatured}
+                        onChange={(e) => setEditEventFeatured(e.target.checked)}
+                        className="w-4 h-4 accent-amber-400"
+                      />
+                      <span>Destaque no topo</span>
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">Título *</span>
+                    <input
+                      type="text"
+                      value={editEventTitle}
+                      onChange={(e) => setEditEventTitle(e.target.value)}
+                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-3 text-xs text-white"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-300">Início *</span>
+                      <input
+                        type="datetime-local"
+                        value={editEventStart}
+                        onChange={(e) => setEditEventStart(e.target.value)}
+                        className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-cyan-200">
+                        Término (autoexpiração) *
+                      </span>
+                      <input
+                        type="datetime-local"
+                        value={editEventEnd}
+                        onChange={(e) => setEditEventEnd(e.target.value)}
+                        className="w-full h-9 rounded-lg bg-slate-950 border border-cyan-400/40 px-2.5 text-xs text-white"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      Estabelecimento do mapa (opcional)
+                    </span>
+                    <select
+                      value={editEventStoreId}
+                      onChange={(e) => setEditEventStoreId(e.target.value)}
+                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-2.5 text-xs text-white"
+                    >
+                      <option value="">Outro endereço da cidade</option>
+                      {storesInTargetCity.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      Endereço / local *
+                    </span>
+                    <input
+                      type="text"
+                      value={editEventLocation}
+                      onChange={(e) => setEditEventLocation(e.target.value)}
+                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-3 text-xs text-white"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      WhatsApp de contato
+                    </span>
+                    <input
+                      type="tel"
+                      value={editEventWhatsapp}
+                      onChange={(e) => setEditEventWhatsapp(e.target.value)}
+                      className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-3 text-xs text-white"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-semibold text-slate-300">Descrição</span>
+                    <textarea
+                      rows={3}
+                      value={editEventDescription}
+                      onChange={(e) => setEditEventDescription(e.target.value)}
+                      className="w-full rounded-lg bg-slate-950 border border-white/15 px-3 py-2 text-xs text-white resize-none"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-400/35 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer">
+                      <ImagePlus className="w-3.5 h-3.5" />
+                      <span>Trocar foto (JPG/PNG/WebP até 2 MB)</span>
+                      <input
+                        type="file"
+                        accept={IMAGE_ACCEPT_ATTR}
+                        onChange={(e) => void handleEditEventImageUpload(e)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {editEventImage.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setEditEventImage('')}
+                        className="text-[11px] font-semibold text-rose-300 hover:text-rose-200 cursor-pointer"
+                      >
+                        Remover foto
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#00D2FF]">
+                    Prévia de como ficará no app
+                  </p>
+                  <EventCardView
+                    data={{
+                      title: editEventTitle,
+                      startDateTime: editEventStart,
+                      endDateTime: editEventEnd,
+                      location: editEventLocation,
+                      description: editEventDescription,
+                      imageUrl: editEventImage,
+                      whatsappNumber: editEventWhatsapp,
+                      storeName: editLinkedStore?.name,
+                      highlighted:
+                        editEventFeatured ||
+                        Boolean(
+                          editLinkedStore &&
+                            (editLinkedStore.plan ?? editLinkedStore.planTier ?? 'basico') ===
+                              'master'
+                        ),
+                    }}
+                    cityName={editCityName}
+                    officialWhatsappNumber={state.officialContact.whatsappNumber}
+                    isDay={false}
+                    isPreview
+                  />
+                </div>
+              </div>
+
+              <div className="shrink-0 px-4 sm:px-5 py-3 bg-[#0F172A] border-t border-white/10 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEvent(null)}
+                  className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                >
+                  Salvar Evento
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Modal de confirmação para exclusão definitiva de evento */}
+      {pendingDeleteEvent && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão do evento"
+          onClick={() => setPendingDeleteEvent(null)}
+          className="fixed inset-0 z-[985] bg-slate-950/85 backdrop-blur-sm p-4 flex items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-[#0F172A] border border-rose-500/45 shadow-2xl p-5 space-y-4 text-slate-100"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">
+                  Excluir evento definitivamente?
+                </h3>
+                <p className="mt-1 text-xs text-slate-300 leading-relaxed">
+                  Tem certeza que deseja excluir o evento{' '}
+                  <strong className="text-white">{pendingDeleteEvent.title}</strong>?
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteEvent(null)}
+                className="h-9 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteEvent}
+                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir evento</span>
               </button>
             </div>
           </div>

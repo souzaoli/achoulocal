@@ -17,6 +17,7 @@ import {
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   Clock,
   Cloud,
   CloudLightning,
@@ -69,6 +70,14 @@ import {
 } from '../services/weather';
 import type { ThemeMode } from './AchouLocalHeader';
 
+export interface MapEventFocusTarget {
+  lat?: number;
+  lng?: number;
+  address?: string;
+  label: string;
+  seq: number;
+}
+
 interface AstolfoMapProps {
   city: CityConfig;
   cities: CityConfig[];
@@ -93,6 +102,8 @@ interface AstolfoMapProps {
   onCycleTheme?: () => void;
   onWeatherChange?: (snapshot: CityWeatherSnapshot) => void;
   implantationOverlay?: ReactNode;
+  eventFocus?: MapEventFocusTarget | null;
+  eventsOverlay?: ReactNode;
 }
 
 const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
@@ -666,6 +677,8 @@ interface MapCanvasControllerProps {
   selectedStoreId: string | null;
   userCoords: [number, number] | null;
   locateSeq: number;
+  eventFocus?: MapEventFocusTarget | null;
+  onResolveEventPin?: (pin: { lat: number; lng: number; label: string } | null) => void;
   is3DEnabled: boolean;
   onSyncZoom: (zoom: number) => void;
   onSyncCameraSnapshot: (snapshot: CameraStateSnapshot) => void;
@@ -678,15 +691,19 @@ function MapCanvasController({
   selectedStoreId,
   userCoords,
   locateSeq,
+  eventFocus,
+  onResolveEventPin,
   is3DEnabled,
   onSyncZoom,
   onSyncCameraSnapshot,
   onSyncRenderingType,
 }: MapCanvasControllerProps) {
   const map = useMap(MAP_INSTANCE_ID);
+  const geocodingLib = useMapsLibrary('geocoding');
   const prevCitySlugRef = useRef<string>(city.slug);
   const prevLocateSeqRef = useRef<number>(locateSeq);
   const prevSelectedIdRef = useRef<string | null>(selectedStoreId);
+  const prevEventFocusSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (!map) return;
@@ -771,6 +788,68 @@ function MapCanvasController({
       tilt: nextTilt,
     });
   }, [map, locateSeq, userCoords, is3DEnabled]);
+
+  useEffect(() => {
+    if (!map || !eventFocus || eventFocus.seq === 0) return;
+    if (prevEventFocusSeqRef.current === eventFocus.seq) return;
+
+    const panToEvent = (lat: number, lng: number) => {
+      const nextTilt = is3DEnabled ? DEFAULT_VECTOR_TILT : 0;
+      map.moveCamera({
+        center: { lat, lng },
+        zoom: 17.5,
+        tilt: nextTilt,
+      });
+      onResolveEventPin?.({ lat, lng, label: eventFocus.label });
+    };
+
+    if (
+      typeof eventFocus.lat === 'number' &&
+      Number.isFinite(eventFocus.lat) &&
+      typeof eventFocus.lng === 'number' &&
+      Number.isFinite(eventFocus.lng)
+    ) {
+      prevEventFocusSeqRef.current = eventFocus.seq;
+      panToEvent(eventFocus.lat, eventFocus.lng);
+      return;
+    }
+
+    const queryAddress = eventFocus.address?.trim();
+    if (!queryAddress) {
+      prevEventFocusSeqRef.current = eventFocus.seq;
+      const fallback = resolveCityCenter(city);
+      panToEvent(fallback.lat, fallback.lng);
+      return;
+    }
+
+    if (!geocodingLib) return;
+    prevEventFocusSeqRef.current = eventFocus.seq;
+
+    let cancelled = false;
+    try {
+      const geocoder = new geocodingLib.Geocoder();
+      geocoder.geocode(
+        { address: `${queryAddress}, ${city.nome} - ${city.uf}, Brasil` },
+        (results, status) => {
+          if (cancelled) return;
+          const loc = results?.[0]?.geometry?.location;
+          if (status === 'OK' && loc) {
+            panToEvent(loc.lat(), loc.lng());
+          } else {
+            const fallback = resolveCityCenter(city);
+            panToEvent(fallback.lat, fallback.lng);
+          }
+        }
+      );
+    } catch {
+      const fallback = resolveCityCenter(city);
+      panToEvent(fallback.lat, fallback.lng);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [map, eventFocus, geocodingLib, city, is3DEnabled, onResolveEventPin]);
 
   return null;
 }
@@ -1135,6 +1214,8 @@ export function AstolfoMap({
   onCycleTheme,
   onWeatherChange,
   implantationOverlay,
+  eventFocus = null,
+  eventsOverlay,
 }: AstolfoMapProps) {
   const initialCenter = resolveCityCenter(city);
   const cameraRef = useRef<CameraStateSnapshot>({
@@ -1147,6 +1228,11 @@ export function AstolfoMap({
   const [currentZoom, setCurrentZoom] = useState<number>(initialCenter.zoom);
   const [is3DEnabled, setIs3DEnabled] = useState<boolean>(true);
   const [selectedStore, setSelectedStore] = useState<StoreItem | null>(null);
+  const [resolvedEventPin, setResolvedEventPin] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+  } | null>(null);
   const [runtimeMapError, setRuntimeMapError] = useState<string | null>(null);
   const [renderingType, setRenderingType] = useState<string | null>(null);
   const [diagnosticDismissed, setDiagnosticDismissed] = useState<boolean>(false);
@@ -1199,7 +1285,11 @@ export function AstolfoMap({
     };
   }, [city, onWeatherChange]);
 
-  // Limpa selectedStore ao trocar de cidade ou filtrar categoria fora da loja selecionada
+  // Limpa selectedStore e pino temporário de evento ao trocar de cidade
+  useEffect(() => {
+    setResolvedEventPin(null);
+  }, [city.slug]);
+
   useEffect(() => {
     if (selectedStore && !stores.some((s) => s.id === selectedStore.id)) {
       setSelectedStore(null);
@@ -1303,6 +1393,8 @@ export function AstolfoMap({
                   selectedStoreId={selectedStoreId}
                   userCoords={userCoords}
                   locateSeq={locateSeq}
+                  eventFocus={eventFocus}
+                  onResolveEventPin={setResolvedEventPin}
                   is3DEnabled={is3DEnabled}
                   onSyncZoom={setCurrentZoom}
                   onSyncCameraSnapshot={handleSyncCameraSnapshot}
@@ -1392,6 +1484,24 @@ export function AstolfoMap({
                       />
                     ))}
 
+                {/* Pino do evento selecionado via "Ver no mapa" */}
+                {resolvedEventPin && (
+                  <AdvancedMarker
+                    position={{ lat: resolvedEventPin.lat, lng: resolvedEventPin.lng }}
+                    zIndex={850}
+                    title={resolvedEventPin.label}
+                    onClick={() => setResolvedEventPin(null)}
+                  >
+                    <div className="flex flex-col items-center cursor-pointer select-none">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/95 border-2 border-amber-400 text-white text-[11px] font-extrabold shadow-[0_0_18px_rgba(251,191,36,0.55)] whitespace-nowrap max-w-[200px]">
+                        <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">{resolvedEventPin.label}</span>
+                      </div>
+                      <span className="w-2.5 h-2.5 -mt-1.5 rotate-45 bg-slate-950 border-r-2 border-b-2 border-amber-400" />
+                    </div>
+                  </AdvancedMarker>
+                )}
+
                 {/* Posição atual do usuário */}
                 {userCoords && (
                   <AdvancedMarker
@@ -1463,6 +1573,7 @@ export function AstolfoMap({
         )}
 
         {implantationOverlay}
+        {eventsOverlay}
 
         {/* Aviso discreto de geolocalização */}
         {geoNotice && (

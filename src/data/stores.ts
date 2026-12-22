@@ -20,6 +20,7 @@ export type StoreCategory =
 
 export type FilterCategory =
   | 'Todas'
+  | 'Eventos'
   | 'Farmácia'
   | 'Padaria'
   | 'Mercado'
@@ -29,6 +30,7 @@ export type FilterCategory =
 
 export const CATEGORIES: FilterCategory[] = [
   'Todas',
+  'Eventos',
   'Farmácia',
   'Padaria',
   'Mercado',
