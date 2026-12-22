@@ -188,13 +188,92 @@ export interface CityEvent {
   status: EventApprovalStatus;
 }
 
+export function normalizeEventStatus(raw: unknown): EventApprovalStatus {
+  if (typeof raw !== 'string') return 'pendente';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'ativo' || normalized === 'aprovado') return 'ativo';
+  if (normalized === 'pausado' || normalized === 'bloqueado') return 'pausado';
+  return 'pendente';
+}
+
+/**
+ * Converte data/hora de evento para timestamp (ms) em horário LOCAL,
+ * aceitando ISO, `YYYY-MM-DDTHH:mm`, `YYYY-MM-DD`, `DD/MM/AAAA` e `DD/MM/AAAA HH:mm`.
+ * Retorna `null` se estiver vazia ou incompleta.
+ */
+export function parseEventDateTimeMs(
+  raw?: string | null,
+  isEnd = false
+): number | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Formato brasileiro: DD/MM/AAAA [HH:mm] ou DD/MM/AAAA às HH:mm
+  const brMatch = trimmed.match(
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(?:[àa]s\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/i
+  );
+  if (brMatch) {
+    const day = Number(brMatch[1]);
+    const month = Number(brMatch[2]);
+    const year = Number(brMatch[3]);
+    const hasTime = brMatch[4] !== undefined;
+    const hour = hasTime ? Number(brMatch[4]) : isEnd ? 23 : 0;
+    const minute = hasTime ? Number(brMatch[5]) : isEnd ? 59 : 0;
+    const second = brMatch[6] !== undefined ? Number(brMatch[6]) : isEnd ? 59 : 0;
+    const ms = isEnd && !hasTime ? 999 : 0;
+    const dt = new Date(year, month - 1, day, hour, minute, second, ms);
+    if (
+      dt.getFullYear() === year &&
+      dt.getMonth() === month - 1 &&
+      dt.getDate() === day
+    ) {
+      return dt.getTime();
+    }
+    return null;
+  }
+
+  // Apenas data ISO: YYYY-MM-DD (em horário local, evitando recuo de fuso UTC)
+  const isoDateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateOnly) {
+    const year = Number(isoDateOnly[1]);
+    const month = Number(isoDateOnly[2]);
+    const day = Number(isoDateOnly[3]);
+    const dt = isEnd
+      ? new Date(year, month - 1, day, 23, 59, 59, 999)
+      : new Date(year, month - 1, day, 0, 0, 0, 0);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+
+  // Input datetime-local sem fuso: YYYY-MM-DDTHH:mm[:ss] (força horário local)
+  const localDtMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?$/
+  );
+  if (localDtMatch) {
+    const year = Number(localDtMatch[1]);
+    const month = Number(localDtMatch[2]);
+    const day = Number(localDtMatch[3]);
+    const hour = Number(localDtMatch[4]);
+    const minute = Number(localDtMatch[5]);
+    const second = localDtMatch[6] !== undefined ? Number(localDtMatch[6]) : 0;
+    const dt = new Date(year, month - 1, day, hour, minute, second, 0);
+    return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+  }
+
+  // ISO completo com timezone (Z ou +/-HH:mm)
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export function isEventActiveAndNotExpired(
   event: CityEvent,
   nowMs: number = Date.now()
 ): boolean {
-  if (event.status !== 'ativo') return false;
-  const endMs = Date.parse(event.endDateTime);
-  return Number.isFinite(endMs) && endMs > nowMs;
+  if (normalizeEventStatus(event.status) !== 'ativo') return false;
+  const endMs = parseEventDateTimeMs(event.endDateTime, true);
+  // Se a data final estiver vazia ou incompleta, exibe normalmente até ser removido
+  if (endMs === null) return true;
+  return endMs > nowMs;
 }
 
 export function isEventHighlighted(
@@ -216,10 +295,10 @@ export function sortEventsForPublic(
     const aHighlight = isEventHighlighted(a, stores) ? 1 : 0;
     const bHighlight = isEventHighlighted(b, stores) ? 1 : 0;
     if (aHighlight !== bHighlight) return bHighlight - aHighlight;
-    const aStart = Date.parse(a.startDateTime);
-    const bStart = Date.parse(b.startDateTime);
-    const safeA = Number.isFinite(aStart) ? aStart : Number.MAX_SAFE_INTEGER;
-    const safeB = Number.isFinite(bStart) ? bStart : Number.MAX_SAFE_INTEGER;
+    const aStart = parseEventDateTimeMs(a.startDateTime, false);
+    const bStart = parseEventDateTimeMs(b.startDateTime, false);
+    const safeA = aStart !== null ? aStart : Number.MAX_SAFE_INTEGER;
+    const safeB = bStart !== null ? bStart : Number.MAX_SAFE_INTEGER;
     return safeA - safeB;
   });
 }
@@ -234,7 +313,7 @@ export interface AchouLocalState {
   events: CityEvent[];
 }
 
-const STATE_STORAGE_KEY = 'achou_local_data_v1';
+export const STATE_STORAGE_KEY = 'achou_local_data_v1';
 const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
 const STORE_SEED_SYNC_KEY = 'achou_local_seed_sync_astolfo_v2';
 const UTILITY_SYNC_KEY = 'achou_local_utility_sync_v3';
@@ -606,12 +685,15 @@ export function loadAchouLocalState(): AchouLocalState {
               typeof ev === 'object' &&
               typeof ev.id === 'string' &&
               typeof ev.city_slug === 'string' &&
-              typeof ev.title === 'string' &&
-              typeof ev.startDateTime === 'string' &&
-              typeof ev.endDateTime === 'string'
+              typeof ev.title === 'string'
           )
           .map((ev): CityEvent => ({
             ...ev,
+            city_slug: ev.city_slug.trim().toLowerCase(),
+            startDateTime:
+              typeof ev.startDateTime === 'string' ? ev.startDateTime.trim() : '',
+            endDateTime:
+              typeof ev.endDateTime === 'string' ? ev.endDateTime.trim() : '',
             location: typeof ev.location === 'string' ? ev.location : '',
             description: typeof ev.description === 'string' ? ev.description : '',
             imageUrl:
@@ -629,10 +711,7 @@ export function loadAchouLocalState(): AchouLocalState {
             lat: typeof ev.lat === 'number' && Number.isFinite(ev.lat) ? ev.lat : undefined,
             lng: typeof ev.lng === 'number' && Number.isFinite(ev.lng) ? ev.lng : undefined,
             isFeatured: Boolean(ev.isFeatured),
-            status:
-              ev.status === 'pendente' || ev.status === 'pausado' || ev.status === 'ativo'
-                ? ev.status
-                : 'pendente',
+            status: normalizeEventStatus(ev.status),
             createdAt:
               typeof ev.createdAt === 'string' && ev.createdAt
                 ? ev.createdAt

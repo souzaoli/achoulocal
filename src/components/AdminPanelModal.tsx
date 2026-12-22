@@ -41,6 +41,7 @@ import {
   getGallery3dSceneUrl,
   isAdminAuthenticated,
   normalizeWhatsappDigits,
+  parseEventDateTimeMs,
   signOutAdmin,
   type AchouLocalState,
   type BannerApprovalStatus,
@@ -284,10 +285,19 @@ export function AdminPanelModal({
   }, [state.notices, targetUtilityCitySlug]);
 
   const cityEvents = useMemo(() => {
+    const normalizedFilter = cityFilter.trim().toLowerCase();
     return (state.events ?? [])
-      .filter((ev) => ev.city_slug === targetUtilityCitySlug)
-      .sort((a, b) => b.startDateTime.localeCompare(a.startDateTime));
-  }, [state.events, targetUtilityCitySlug]);
+      .filter((ev) =>
+        cityFilter === 'todas'
+          ? true
+          : ev.city_slug.trim().toLowerCase() === normalizedFilter
+      )
+      .sort((a, b) => {
+        const aMs = parseEventDateTimeMs(a.startDateTime, false) ?? 0;
+        const bMs = parseEventDateTimeMs(b.startDateTime, false) ?? 0;
+        return bMs - aMs;
+      });
+  }, [state.events, cityFilter]);
 
   const cityUtilityConfig = state.utilityBars[targetUtilityCitySlug] ?? {
     title: 'FARMÁCIAS',
@@ -515,15 +525,15 @@ export function AdminPanelModal({
     setNewEventImage(res.dataUrl);
   }
 
-  function toDatetimeLocalValue(iso: string): string {
-    const dt = new Date(iso);
-    if (Number.isNaN(dt.getTime())) return '';
+  function toDatetimeLocalValue(raw: string): string {
+    const ms = parseEventDateTimeMs(raw, false);
+    if (ms === null) return '';
+    const dt = new Date(ms);
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
   }
 
-  function handleCreateEvent(e: FormEvent) {
-    e.preventDefault();
+  function submitNewEvent(initialStatus: EventApprovalStatus) {
     setNewEventError(null);
 
     const linkedStore = storesInTargetCity.find((s) => s.id === newEventStoreId);
@@ -535,31 +545,23 @@ export function AdminPanelModal({
       setNewEventError('Informe o título do evento.');
       return;
     }
-    if (!newEventStart) {
-      setNewEventError('Informe a data e hora de início do evento.');
-      return;
-    }
-    if (!newEventEnd) {
-      setNewEventError('Informe a data e hora de término para a autoexpiração do evento.');
-      return;
-    }
 
-    const startMs = Date.parse(newEventStart);
-    const endMs = Date.parse(newEventEnd);
-    const nowMs = Date.now();
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-      setNewEventError('Datas inválidas. Selecione início e término válidos.');
+    const startMs = newEventStart.trim()
+      ? parseEventDateTimeMs(newEventStart, false)
+      : null;
+    const endMs = newEventEnd.trim()
+      ? parseEventDateTimeMs(newEventEnd, true)
+      : null;
+
+    if (newEventStart.trim() && startMs === null) {
+      setNewEventError('Data de início inválida. Use o seletor de data ou DD/MM/AAAA.');
       return;
     }
-    if (startMs < nowMs - 60 * 1000) {
-      setNewEventError('A data de início não pode estar no passado.');
+    if (newEventEnd.trim() && endMs === null) {
+      setNewEventError('Data de término inválida. Use o seletor de data ou deixe em branco.');
       return;
     }
-    if (endMs <= nowMs) {
-      setNewEventError('A data e hora de término devem ser futuras.');
-      return;
-    }
-    if (endMs <= startMs) {
+    if (startMs !== null && endMs !== null && endMs <= startMs) {
       setNewEventError('A data/hora de término deve ser posterior ao início do evento.');
       return;
     }
@@ -578,10 +580,10 @@ export function AdminPanelModal({
 
     const newEvent: CityEvent = {
       id: `event-${Date.now()}`,
-      city_slug: targetUtilityCitySlug,
+      city_slug: targetUtilityCitySlug.trim().toLowerCase(),
       title,
-      startDateTime: new Date(startMs).toISOString(),
-      endDateTime: new Date(endMs).toISOString(),
+      startDateTime: startMs !== null ? new Date(startMs).toISOString() : '',
+      endDateTime: endMs !== null ? new Date(endMs).toISOString() : '',
       location,
       description,
       imageUrl: newEventImage.trim() || undefined,
@@ -591,7 +593,7 @@ export function AdminPanelModal({
       lng: linkedStore?.lng,
       isFeatured: newEventFeatured,
       createdAt: new Date().toISOString(),
-      status: 'pendente',
+      status: initialStatus,
     };
 
     onUpdateState((prev) => ({
@@ -608,7 +610,12 @@ export function AdminPanelModal({
     setNewEventWhatsapp('');
     setNewEventImage('');
     setNewEventFeatured(false);
-    setEventStatusFilter('pendente');
+    setEventStatusFilter(initialStatus);
+  }
+
+  function handleCreateEvent(e: FormEvent) {
+    e.preventDefault();
+    submitNewEvent('pendente');
   }
 
   function handleQuickEventStatus(eventId: string, nextStatus: EventApprovalStatus) {
@@ -669,18 +676,26 @@ export function AdminPanelModal({
     const linkedStore = storesInTargetCity.find((s) => s.id === editEventStoreId);
     const title = editEventTitle.trim();
     const location = editEventLocation.trim() || linkedStore?.address || '';
-    const startMs = Date.parse(editEventStart);
-    const endMs = Date.parse(editEventEnd);
+    const startMs = editEventStart.trim()
+      ? parseEventDateTimeMs(editEventStart, false)
+      : null;
+    const endMs = editEventEnd.trim()
+      ? parseEventDateTimeMs(editEventEnd, true)
+      : null;
 
     if (!title) {
       setEditEventError('Informe o título do evento.');
       return;
     }
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-      setEditEventError('Selecione datas e horários válidos.');
+    if (editEventStart.trim() && startMs === null) {
+      setEditEventError('Data de início inválida.');
       return;
     }
-    if (endMs <= startMs) {
+    if (editEventEnd.trim() && endMs === null) {
+      setEditEventError('Data de término inválida ou deixe em branco.');
+      return;
+    }
+    if (startMs !== null && endMs !== null && endMs <= startMs) {
       setEditEventError('A data e hora de término devem ser posteriores ao início.');
       return;
     }
@@ -704,8 +719,8 @@ export function AdminPanelModal({
           ? {
               ...ev,
               title,
-              startDateTime: new Date(startMs).toISOString(),
-              endDateTime: new Date(endMs).toISOString(),
+              startDateTime: startMs !== null ? new Date(startMs).toISOString() : '',
+              endDateTime: endMs !== null ? new Date(endMs).toISOString() : '',
               location,
               description: editEventDescription.trim(),
               imageUrl: editEventImage.trim() || undefined,
@@ -3148,16 +3163,26 @@ export function AdminPanelModal({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <span className="text-[10.5px] text-slate-400">
-                          Novos eventos entram como{' '}
-                          <strong className="text-amber-300">Pendente de Aprovação</strong>.
+                          Publique imediatamente ou salve como{' '}
+                          <strong className="text-amber-300">Pendente</strong> para revisar antes.
                         </span>
-                        <button
-                          type="submit"
-                          className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Salvar como Pendente</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="submit"
+                            className="h-9 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/45 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Salvar como Pendente</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => submitNewEvent('ativo')}
+                            className="h-9 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Publicar Agora</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -3228,11 +3253,15 @@ export function AdminPanelModal({
                       )
                       .map((ev) => {
                         const evMeta = STATUS_META[ev.status];
-                        const endMs = Date.parse(ev.endDateTime);
-                        const isExpired = Number.isFinite(endMs) && endMs <= Date.now();
+                        const endMs = parseEventDateTimeMs(ev.endDateTime, true);
+                        const isExpired = endMs !== null && endMs <= Date.now();
                         const linkedStore = ev.storeId
                           ? state.stores.find((s) => s.id === ev.storeId)
                           : undefined;
+                        const evCityName =
+                          state.cities.find(
+                            (c) => c.slug.trim().toLowerCase() === ev.city_slug.trim().toLowerCase()
+                          )?.nome ?? ev.city_slug;
                         const isMasterLinked = Boolean(
                           linkedStore &&
                             linkedStore.status === 'ativo' &&
@@ -3262,6 +3291,11 @@ export function AdminPanelModal({
                               >
                                 {evMeta.label}
                               </span>
+                              {cityFilter === 'todas' && (
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 font-bold whitespace-nowrap">
+                                  {evCityName}
+                                </span>
+                              )}
                               {ev.isFeatured && (
                                 <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-amber-200 font-bold whitespace-nowrap">
                                   Destaque no topo

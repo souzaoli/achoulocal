@@ -48,6 +48,7 @@ import {
   type CityWeatherSnapshot,
 } from './services/weather';
 import {
+  STATE_STORAGE_KEY,
   isEventActiveAndNotExpired,
   loadAchouLocalState,
   resetAchouLocalState,
@@ -170,6 +171,18 @@ export default function App() {
     []
   );
 
+  // Sincroniza imediatamente caso o Painel ADM seja usado em outra aba do mesmo navegador
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STATE_STORAGE_KEY) {
+        setAppState(loadAchouLocalState());
+        setNowMs(Date.now());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   const handleResetAppState = useCallback(() => {
     const fresh = resetAchouLocalState();
     setAppState(fresh);
@@ -230,6 +243,10 @@ export default function App() {
     const tick = window.setInterval(() => setNowMs(Date.now()), 60 * 1000);
     return () => window.clearInterval(tick);
   }, []);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [appState.events]);
 
   const effectiveDuty = useMemo(
     () =>
@@ -312,9 +329,11 @@ export default function App() {
   }, [activeCity.slug, activeCityDuty, appState.notices, appState.stores, isCityInImplantation]);
 
   const activeCityEvents = useMemo(() => {
+    const normalizedCitySlug = activeCity.slug.trim().toLowerCase();
     const valid = (appState.events ?? []).filter(
       (ev) =>
-        ev.city_slug === activeCity.slug && isEventActiveAndNotExpired(ev, nowMs)
+        ev.city_slug.trim().toLowerCase() === normalizedCitySlug &&
+        isEventActiveAndNotExpired(ev, nowMs)
     );
     return sortEventsForPublic(valid, appState.stores);
   }, [appState.events, appState.stores, activeCity.slug, nowMs]);
@@ -919,7 +938,11 @@ export default function App() {
                     ].join(' ')}
                   >
                     {isEvents && <Calendar className="w-3.5 h-3.5 shrink-0 opacity-85" />}
-                    <span>{category}</span>
+                    <span>
+                      {isEvents && activeCityEvents.length > 0
+                        ? `${category} (${activeCityEvents.length})`
+                        : category}
+                    </span>
                   </button>
                 );
               })}

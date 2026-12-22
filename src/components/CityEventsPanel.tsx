@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   normalizeWhatsappDigits,
+  parseEventDateTimeMs,
   type CityEvent,
   type ManagedStoreItem,
 } from '../services/achouLocalStore';
@@ -37,14 +38,16 @@ export function formatEventDateRange(startIso: string, endIso: string): {
   dateLabel: string;
   timeLabel: string;
 } {
-  const start = startIso ? new Date(startIso) : null;
-  const end = endIso ? new Date(endIso) : null;
+  const startMs = parseEventDateTimeMs(startIso, false);
+  const endMs = parseEventDateTimeMs(endIso, true);
+  const start = startMs !== null ? new Date(startMs) : null;
+  const end = endMs !== null ? new Date(endMs) : null;
 
   const validStart = Boolean(start && !Number.isNaN(start.getTime()));
   const validEnd = Boolean(end && !Number.isNaN(end.getTime()));
 
   if (!validStart && !validEnd) {
-    return { dateLabel: 'Defina a data', timeLabel: 'Horário a definir' };
+    return { dateLabel: 'Data a confirmar', timeLabel: 'Sem horário final definido' };
   }
 
   const dateFmt = new Intl.DateTimeFormat('pt-BR', {
@@ -148,7 +151,7 @@ export function EventCardView({
           {data.highlighted && (
             <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wide shadow">
               <Sparkles className="w-3 h-3" />
-              <span>Destaque</span>
+              <span>Destaque no topo</span>
             </span>
           )}
         </div>
@@ -165,7 +168,7 @@ export function EventCardView({
           {data.highlighted && (
             <span className="absolute top-2 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wide shadow">
               <Sparkles className="w-3 h-3" />
-              <span>Destaque</span>
+              <span>Destaque no topo</span>
             </span>
           )}
         </div>
