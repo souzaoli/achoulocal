@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bell,
+  Calendar,
   Check,
   Copy,
   Eye,
@@ -28,6 +29,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PlanTier, StoreCategory } from '../data/stores';
+import {
+  DUTY_SIMULATION_PRESETS,
+  getPharmacyDutyForDate,
+} from '../data/pharmacyDuty2027';
 import {
   GALLERY_3D_SCENES,
   authenticateAdmin,
@@ -70,6 +75,8 @@ interface AdminPanelModalProps {
   onUpdateState: (updater: (prev: AchouLocalState) => AchouLocalState) => void;
   onResetAll: () => void;
   onFocusStoreOnMap: (citySlug: string, storeId: string) => void;
+  simulatedDutyDate?: string | null;
+  onChangeSimulatedDutyDate?: (isoDate: string | null) => void;
   onExitAdminMode?: () => void;
   onClose: () => void;
 }
@@ -125,6 +132,8 @@ export function AdminPanelModal({
   onUpdateState,
   onResetAll,
   onFocusStoreOnMap,
+  simulatedDutyDate = null,
+  onChangeSimulatedDutyDate,
   onExitAdminMode,
   onClose,
 }: AdminPanelModalProps) {
@@ -2020,6 +2029,113 @@ export function AdminPanelModal({
                   </div>
                 </div>
               </div>
+
+              {/* Simulador exclusivo do administrador: Testar plantão (Escala 2027) */}
+              {onChangeSimulatedDutyDate && (
+                <div className="rounded-2xl bg-slate-900/90 border border-amber-400/35 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0">
+                        <Calendar className="w-4 h-4 text-amber-300" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-white">
+                          Testar plantão (Escala 2027 — exclusivo ADM)
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          Simule qualquer data de dez/2026 a jan/2028 para conferir a farmácia escalada. Ao sair do modo ADM, o app volta automaticamente para a data real.
+                        </p>
+                      </div>
+                    </div>
+
+                    {simulatedDutyDate && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeSimulatedDutyDate(null)}
+                        className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Voltar à data real</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        Data exata para simulação
+                      </span>
+                      <input
+                        type="date"
+                        min="2026-12-25"
+                        max="2028-01-01"
+                        value={simulatedDutyDate ?? ''}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          onChangeSimulatedDutyDate(value ? value : null);
+                        }}
+                        className="w-full h-9 rounded-lg bg-slate-950 border border-white/15 px-3 text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      />
+                    </label>
+
+                    <div className="rounded-xl bg-slate-950 border border-white/10 px-3 py-2 text-xs min-h-[36px] flex items-center">
+                      {(() => {
+                        if (!simulatedDutyDate) {
+                          return (
+                            <span className="text-slate-400">
+                              Exibindo a data real atual (America/Sao_Paulo).
+                            </span>
+                          );
+                        }
+                        const preview = getPharmacyDutyForDate(simulatedDutyDate);
+                        if (!preview) {
+                          return (
+                            <span className="text-slate-400">
+                              Sem farmácia escalada em {simulatedDutyDate}.
+                            </span>
+                          );
+                        }
+                        return (
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <span className="font-bold text-rose-300 truncate">
+                              {preview.displayName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-bold shrink-0">
+                              {preview.isRegistered ? 'Cadastrada' : 'Escala'}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {DUTY_SIMULATION_PRESETS.map((preset) => {
+                      const isActive = simulatedDutyDate === preset.isoDate;
+                      return (
+                        <button
+                          key={preset.isoDate}
+                          type="button"
+                          onClick={() => onChangeSimulatedDutyDate(preset.isoDate)}
+                          className={[
+                            'px-2.5 py-1.5 rounded-lg border text-left transition-colors cursor-pointer',
+                            isActive
+                              ? 'bg-rose-500/25 border-rose-400 text-white'
+                              : 'bg-slate-950 border-white/10 text-slate-200 hover:bg-slate-800',
+                          ].join(' ')}
+                        >
+                          <span className="block text-[10.5px] font-bold tabular-nums leading-tight">
+                            {preset.label}
+                          </span>
+                          <span className="block text-[9.5px] text-slate-400 truncate leading-tight">
+                            {preset.expectedName}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

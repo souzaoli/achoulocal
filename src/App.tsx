@@ -727,6 +727,7 @@ export default function App() {
 
   const handleCloseAdmin = () => {
     setAdminModalOpen(false);
+    setSimulatedDutyDate(null);
     clearAdminFromUrl();
   };
 
@@ -985,10 +986,6 @@ export default function App() {
         stores={isCityInImplantation ? [] : utilityBarData.stores}
         isDay={effectiveIsDay}
         dutyEntry={isCityInImplantation ? null : activeCityDuty}
-        simulatedDutyDate={activeCity.slug === 'astolfo-dutra-mg' ? simulatedDutyDate : null}
-        onChangeSimulatedDutyDate={
-          activeCity.slug === 'astolfo-dutra-mg' ? setSimulatedDutyDate : undefined
-        }
         onSelectDuty={(entry) => {
           if (!entry.storeId) return;
           const target = cityStores.find((s) => s.id === entry.storeId);
@@ -1029,6 +1026,8 @@ export default function App() {
           onUpdateState={handleUpdateAppState}
           onResetAll={handleResetAppState}
           onFocusStoreOnMap={handleFocusStoreFromAdmin}
+          simulatedDutyDate={simulatedDutyDate}
+          onChangeSimulatedDutyDate={setSimulatedDutyDate}
           onExitAdminMode={handleCloseAdmin}
           onClose={handleCloseAdmin}
         />
