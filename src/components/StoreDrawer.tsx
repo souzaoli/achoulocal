@@ -17,6 +17,7 @@ import {
   buildWhatsAppLink,
   hasDirectWhatsApp,
   isStoreOpenNow,
+  isStoreSubscriber,
   type PlanTier,
   type StoreItem,
 } from '../data/stores';
@@ -55,6 +56,7 @@ const TIER_PRIORITY: Record<PlanTier, number> = {
   master: 0,
   destaque: 1,
   basico: 2,
+  free: 3,
 };
 
 const CAMPAIGN_PILL_STYLE: Record<string, string> = {
@@ -96,10 +98,9 @@ export function StoreDrawer({
         store,
         // Farmácia escalada no plantão permanece aberta 24h (inclusive de madrugada)
         isOpen: isDutyToday ? true : isStoreOpenNow(store),
-        distanceKm:
-          usingNearbyGps && userCoords
-            ? haversineDistanceKm(userCoords[0], userCoords[1], store.lat, store.lng)
-            : null,
+        distanceKm: userCoords
+          ? haversineDistanceKm(userCoords[0], userCoords[1], store.lat, store.lng)
+          : null,
       };
     });
 
@@ -129,6 +130,11 @@ export function StoreDrawer({
       const dutyA = dutyStoreId && a.store.id === dutyStoreId ? 0 : 1;
       const dutyB = dutyStoreId && b.store.id === dutyStoreId ? 0 : 1;
       if (dutyA !== dutyB) return dutyA - dutyB;
+      if (userCoords && a.distanceKm !== null && b.distanceKm !== null) {
+        if (Math.abs(a.distanceKm - b.distanceKm) > 0.05) {
+          return a.distanceKm - b.distanceKm;
+        }
+      }
       const tierA = TIER_PRIORITY[a.store.plan ?? a.store.planTier ?? 'basico'];
       const tierB = TIER_PRIORITY[b.store.plan ?? b.store.planTier ?? 'basico'];
       if (tierA !== tierB) return tierA - tierB;
@@ -162,17 +168,18 @@ export function StoreDrawer({
 
   function renderCard({ store, isOpen, distanceKm }: DecoratedStore) {
     const isUnregisteredDuty = isUnregisteredDutyPharmacy(store);
+    const isSubscriber = !isUnregisteredDuty && isStoreSubscriber(store);
     const isSelected = store.id === selectedStoreId;
-    const isAuthorized = !isUnregisteredDuty && isStoreVitrineAuthorized(store, storeAuthMap);
-    const hasWhatsApp = !isUnregisteredDuty && hasDirectWhatsApp(store);
-    const whatsappUrl = buildWhatsAppLink(store);
-    const phoneHref = isUnregisteredDuty
-      ? ''
-      : buildPhoneHref(store.telefone ?? store.landlineDisplay);
+    const isAuthorized = isSubscriber && isStoreVitrineAuthorized(store, storeAuthMap);
+    const hasWhatsApp = isSubscriber && hasDirectWhatsApp(store);
+    const whatsappUrl = isSubscriber ? buildWhatsAppLink(store) : '';
+    const phoneHref = isSubscriber
+      ? buildPhoneHref(store.telefone ?? store.landlineDisplay)
+      : '';
     const plan = store.plan ?? store.planTier ?? 'basico';
     const isDeliveryOnly = store.deliveryMode === 'delivery_only';
     const isDutyToday = Boolean(dutyStoreId && store.id === dutyStoreId);
-    const campaignTag = isUnregisteredDuty
+    const campaignTag = !isSubscriber
       ? null
       : store.campaignTag !== undefined
         ? store.campaignTag
@@ -282,7 +289,7 @@ export function StoreDrawer({
           </div>
         </div>
 
-        {!isUnregisteredDuty && (
+        {isSubscriber ? (
           <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -351,6 +358,17 @@ export function StoreDrawer({
             <span>{sharedFeedbackId === store.id ? 'Copiado' : 'Compartilhar'}</span>
           </button>
           </div>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenPlans();
+            }}
+            className="text-left text-[11px] font-semibold text-amber-300/90 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+          >
+            Sou o proprietário • Ativar vitrine
+          </button>
         )}
       </article>
     );

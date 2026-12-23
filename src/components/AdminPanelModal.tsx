@@ -20,12 +20,14 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Power,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
   Store,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { PlanTier, StoreCategory } from '../data/stores';
@@ -34,6 +36,7 @@ import {
   getPharmacyDutyForDate,
 } from '../data/pharmacyDuty2027';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
   GALLERY_3D_SCENES,
   authenticateAdmin,
   formatWhatsappDisplay,
@@ -82,6 +85,7 @@ interface AdminPanelModalProps {
   simulatedDutyDate?: string | null;
   onChangeSimulatedDutyDate?: (isoDate: string | null) => void;
   onExitAdminMode?: () => void;
+  onAuthChange?: (authenticated: boolean) => void;
   onClose: () => void;
 }
 
@@ -146,6 +150,7 @@ export function AdminPanelModal({
   simulatedDutyDate = null,
   onChangeSimulatedDutyDate,
   onExitAdminMode,
+  onAuthChange,
   onClose,
 }: AdminPanelModalProps) {
   const [authed, setAuthed] = useState<boolean>(() => isAdminAuthenticated());
@@ -313,6 +318,7 @@ export function AdminPanelModal({
     e.preventDefault();
     if (authenticateAdmin(loginUser, loginPass)) {
       setAuthed(true);
+      onAuthChange?.(true);
       setLoginError(null);
       setLoginPass('');
     } else {
@@ -323,6 +329,7 @@ export function AdminPanelModal({
   function handleSignOut() {
     signOutAdmin();
     setAuthed(false);
+    onAuthChange?.(false);
     setLoginUser('');
     setLoginPass('');
     if (onExitAdminMode) {
@@ -330,6 +337,28 @@ export function AdminPanelModal({
     } else {
       onClose();
     }
+  }
+
+  function handleToggleMaintenance() {
+    onUpdateState((prev) => ({
+      ...prev,
+      maintenance: {
+        enabled: !prev.maintenance.enabled,
+        message: prev.maintenance.message?.trim() || DEFAULT_MAINTENANCE_MESSAGE,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+  }
+
+  function handleMaintenanceMessageChange(message: string) {
+    onUpdateState((prev) => ({
+      ...prev,
+      maintenance: {
+        ...prev.maintenance,
+        message,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
   }
 
   function updateCityField<K extends keyof CityRecord>(
@@ -439,7 +468,14 @@ export function AdminPanelModal({
     onUpdateState((prev) => ({
       ...prev,
       stores: prev.stores.map((s) =>
-        s.id === storeId ? { ...s, plan: nextPlan, planTier: nextPlan } : s
+        s.id === storeId
+          ? {
+              ...s,
+              plan: nextPlan,
+              planTier: nextPlan,
+              vitrineAutorizada: nextPlan !== 'free' && s.status === 'ativo',
+            }
+          : s
       ),
     }));
   }
@@ -1159,6 +1195,28 @@ export function AdminPanelModal({
 
             <button
               type="button"
+              onClick={handleToggleMaintenance}
+              aria-pressed={state.maintenance.enabled}
+              title={
+                state.maintenance.enabled
+                  ? 'Modo Manutenção ativo. Clique para religar o site para visitantes.'
+                  : 'Site no ar. Clique para ativar o Modo Manutenção.'
+              }
+              className={[
+                'h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors',
+                state.maintenance.enabled
+                  ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/60 text-amber-200'
+                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/45 text-emerald-200',
+              ].join(' ')}
+            >
+              <Power className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {state.maintenance.enabled ? 'Manutenção ON' : 'Site no ar'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleSignOut}
               className="h-9 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-xs font-bold text-rose-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
@@ -1185,7 +1243,7 @@ export function AdminPanelModal({
               { id: 'lojas', label: '2. Estabelecimentos', icon: Store },
               { id: 'destaques', label: '3. Destaques & Barra', icon: Megaphone },
               { id: 'seo', label: '4. SEO & eDirectory', icon: Globe },
-              { id: 'contato', label: '5. Contato Oficial', icon: ShieldCheck },
+              { id: 'contato', label: '5. Contato & Site', icon: ShieldCheck },
               { id: 'avisos', label: '6. Avisos (Master)', icon: Bell },
               { id: 'eventos', label: '7. Eventos', icon: Calendar },
             ].map((tab) => {
@@ -1819,17 +1877,22 @@ export function AdminPanelModal({
                                   ? 'bg-amber-950/50 border-amber-400/50 text-amber-200'
                                   : p === 'destaque'
                                     ? 'bg-cyan-950/50 border-cyan-400/45 text-cyan-200'
-                                    : 'bg-slate-950 border-white/20 text-slate-200',
+                                    : p === 'free'
+                                      ? 'bg-slate-900 border-slate-500/45 text-slate-400'
+                                      : 'bg-slate-950 border-white/20 text-slate-200',
                               ].join(' ')}
                             >
+                              <option value="free" className="bg-slate-950 text-slate-400">
+                                Não Assinante (Esmaecido no mapa)
+                              </option>
                               <option value="basico" className="bg-slate-950 text-slate-200">
-                                Básico (sem avisos no sino)
+                                Básico (vitrine + WhatsApp)
                               </option>
                               <option value="destaque" className="bg-slate-950 text-cyan-200">
-                                Destaque (sem avisos no sino)
+                                Destaque (carrossel + selo)
                               </option>
                               <option value="master" className="bg-slate-950 text-amber-300">
-                                Master (pode emitir avisos no sino)
+                                Master (destaque máximo + avisos)
                               </option>
                             </select>
                           </label>
@@ -2547,9 +2610,110 @@ export function AdminPanelModal({
               </div>
             </div>
           )}
-          {/* ETAPA 5 – CONTATO OFICIAL DO ACHOU LOCAL (LGPD, TERMOS E SUPORTE) */}
+          {/* ETAPA 5 – MODO MANUTENÇÃO & CONTATO OFICIAL DO ACHOU LOCAL */}
           {activeTab === 'contato' && (
             <div className="max-w-2xl space-y-4">
+              {/* Controle de Modo Manutenção (Ligar / Desligar Site) */}
+              <div
+                className={[
+                  'rounded-2xl border p-5 space-y-4 transition-colors',
+                  state.maintenance.enabled
+                    ? 'bg-amber-950/35 border-amber-400/50'
+                    : 'bg-slate-900/90 border-emerald-400/30',
+                ].join(' ')}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div
+                      className={[
+                        'w-10 h-10 rounded-xl border flex items-center justify-center shrink-0',
+                        state.maintenance.enabled
+                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                          : 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300',
+                      ].join(' ')}
+                    >
+                      <Wrench className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm sm:text-base font-bold text-white">
+                          Modo Manutenção (Ligar / Desligar Site)
+                        </h3>
+                        <span
+                          className={[
+                            'px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border',
+                            state.maintenance.enabled
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                              : 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
+                          ].join(' ')}
+                        >
+                          {state.maintenance.enabled ? 'Manutenção ativa' : 'Site no ar'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-300/90 leading-relaxed">
+                        Quando ativado, visitantes comuns veem apenas a tela limpa com a logo do
+                        Achou Local e a mensagem abaixo. Você continua logado como administrador
+                        com acesso total ao site e ao painel.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.maintenance.enabled}
+                    aria-label="Ativar ou desativar Modo Manutenção"
+                    onClick={handleToggleMaintenance}
+                    className={[
+                      'relative inline-flex h-8 w-14 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400',
+                      state.maintenance.enabled
+                        ? 'bg-amber-500 border-amber-300'
+                        : 'bg-slate-700 border-slate-500',
+                    ].join(' ')}
+                  >
+                    <span
+                      className={[
+                        'inline-block h-6 w-6 rounded-full bg-white shadow transition-transform',
+                        state.maintenance.enabled ? 'translate-x-7' : 'translate-x-1',
+                      ].join(' ')}
+                    />
+                  </button>
+                </div>
+
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-200">
+                      Mensagem exibida aos visitantes (opcional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleMaintenanceMessageChange(DEFAULT_MAINTENANCE_MESSAGE)}
+                      className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    >
+                      Restaurar mensagem padrão
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={state.maintenance.message}
+                    onChange={(e) => handleMaintenanceMessageChange(e.target.value)}
+                    placeholder={DEFAULT_MAINTENANCE_MESSAGE}
+                    className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-amber-400 resize-y"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-slate-400">
+                  <span>
+                    {state.maintenance.enabled
+                      ? 'Visitantes comuns estão bloqueados na tela de manutenção.'
+                      : 'O site está visível normalmente para todos os visitantes.'}
+                  </span>
+                  <span className="text-slate-300 font-medium">
+                    Salvo automaticamente neste navegador
+                  </span>
+                </div>
+              </div>
+
               <div className="rounded-2xl bg-slate-900/90 border border-cyan-400/30 p-5 space-y-4">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0">

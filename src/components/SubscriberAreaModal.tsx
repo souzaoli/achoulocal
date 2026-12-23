@@ -85,6 +85,7 @@ const CAMPAIGN_OPTIONS: Array<{ value: CampaignTag | ''; label: string }> = [
 ];
 
 const PLAN_LIMITS: Record<PlanTier, { maxPhotos: number; label: string }> = {
+  free: { maxPhotos: 0, label: 'Não Assinante' },
   basico: { maxPhotos: 3, label: 'Básico' },
   destaque: { maxPhotos: 6, label: 'Destaque' },
   master: { maxPhotos: 10, label: 'Master' },

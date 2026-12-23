@@ -36,6 +36,13 @@ export function isStoreVitrineAuthorized(
   store: StoreItem,
   authMap: StoreAuthorizationMap
 ): boolean {
+  const effectivePlan = store.plan ?? store.planTier ?? 'basico';
+  if (effectivePlan === 'free') {
+    return false;
+  }
+  if (store.vitrineAutorizada === true) {
+    return true;
+  }
   if (typeof authMap[store.id] === 'boolean') {
     return authMap[store.id];
   }

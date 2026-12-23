@@ -55,7 +55,29 @@ export type CampaignType =
   | 'QUEIMA DE ESTOQUE'
   | 'COLEÇÃO NOVA';
 
-export type PlanTier = 'basico' | 'destaque' | 'master';
+export type PlanTier = 'free' | 'basico' | 'destaque' | 'master';
+
+export function isSubscriberPlan(plan?: PlanTier | string | null): boolean {
+  if (!plan) return false;
+  const normalized = String(plan).toLowerCase().trim();
+  return normalized === 'basico' || normalized === 'destaque' || normalized === 'master';
+}
+
+export function normalizePlanTier(plan?: PlanTier | string | null): PlanTier {
+  const normalized = String(plan ?? '').toLowerCase().trim();
+  if (normalized === 'free' || normalized === 'nao_assinante' || normalized === 'não_assinante') {
+    return 'free';
+  }
+  if (normalized === 'master') return 'master';
+  if (normalized === 'destaque') return 'destaque';
+  return 'basico';
+}
+
+export function isStoreSubscriber(store: { plan?: PlanTier; planTier?: PlanTier; vitrineAutorizada?: boolean }): boolean {
+  const effectivePlan = store.plan ?? store.planTier ?? 'basico';
+  if (!isSubscriberPlan(effectivePlan)) return false;
+  return true;
+}
 
 export interface StoreFlyerPage {
   id: string;
@@ -417,9 +439,9 @@ export const STORES: StoreItem[] = [
     pin_cor_fundo: '#FEF3C7',
     pin_cor_borda: '#B45309',
     pin_cor_texto: '#451A03',
-    // Rua José de Matos, 647 — Astolfo Dutra — MG
-    lat: -21.309412,
-    lng: -42.856953,
+    // Rua José de Matos, 647 — Astolfo Dutra — MG (OSM verified)
+    lat: -21.309574,
+    lng: -42.856559,
     logoUrl: '/src/assets/images/quitanda_tico_logo_1797471635691.jpg',
     facadePhoto: '/src/assets/images/quitanda_tico_fachada_1797471636410.jpg',
     facadeCaption: 'Quitanda do Tico na Rua José de Matos, 647 — Astolfo Dutra — MG',
@@ -615,9 +637,9 @@ export const STORES: StoreItem[] = [
     pin_cor_borda: '#38BDF8',
     pin_cor_texto: '#E0F2FE',
     pin_cor_brilho: 'rgba(56, 189, 248, 0.35)',
-    // Rua Pedro Dutra, 40 - Loja A, Centro
-    lat: -21.313721,
-    lng: -42.862969,
+    // Rua Pedro Dutra, 40 - Loja A, Centro (OSM verified)
+    lat: -21.313805,
+    lng: -42.86314,
     logoUrl: '/assets/aistudio/sitemgr_photo_179_69413d21.png',
     facadePhoto: '/src/assets/images/farma_center_fachada_1797471441521.jpg',
     facadeCaption: 'Farma Center na Rua Pedro Dutra, 40 - Loja A, Centro — Astolfo Dutra — MG',
@@ -806,8 +828,8 @@ export const STORES: StoreItem[] = [
     pin_cor_fundo: '#FFFFFF',
     pin_cor_borda: '#CBD5E1',
     pin_cor_texto: '#0F172A',
-    lat: -21.31318,
-    lng: -42.86238,
+    lat: -21.31325,
+    lng: -42.86236,
     facadePhoto: '/src/assets/images/farmacia_fachada_1797470221979.jpg',
     facadeCaption: 'Fachada na Av. Presidente Vargas, em frente à Praça Governador Valadares',
     interiorPhoto: '/src/assets/images/farmacia_interior_360_1797470991692.jpg',
@@ -972,8 +994,8 @@ export const STORES: StoreItem[] = [
     pin_cor_fundo: '#FFFBEB',
     pin_cor_borda: '#92400E',
     pin_cor_texto: '#1C1917',
-    lat: -21.31372,
-    lng: -42.86218,
+    lat: -21.31368,
+    lng: -42.86228,
     facadePhoto: '/src/assets/images/padaria_fachada_1797470223002.jpg',
     facadeCaption: 'Portas de madeira e vitrine na esquina da Praça Governador Valadares',
     interiorPhoto: '/src/assets/images/padaria_interior_1797470223669.jpg',
@@ -1137,8 +1159,8 @@ export const STORES: StoreItem[] = [
     deliveryMode: 'local',
     pin_estilo: 'moderno',
     pin_fonte: 'sans',
-    lat: -21.31468,
-    lng: -42.86168,
+    lat: -21.31458,
+    lng: -42.862235,
     facadePhoto: '/src/assets/images/mercado_fachada_1797470222776.jpg',
     facadeCaption: 'Bancada de hortifruti fresco na calçada da Rua Catarina de Lucca',
     interiorPhoto: '/src/assets/images/mercado_interior_1797470224715.jpg',
@@ -1832,8 +1854,8 @@ export const STORES: StoreItem[] = [
     pin_cor_texto: '#FFFFFF',
     pin_cor_brilho: 'rgba(249, 115, 22, 0.42)',
     // Rua José de Matos, 253 - Centro
-    lat: -21.309364,
-    lng: -42.86033,
+    lat: -21.309254,
+    lng: -42.860034,
     facadePhoto: '/src/assets/images/pet_shop_fachada_1797557845529.jpg',
     facadeCaption: 'Pet Shop é o Bicho na Rua José de Matos, 253 - Centro — Astolfo Dutra — MG',
     interiorPhoto: '/src/assets/images/pet_shop_interior_1797557847337.jpg',
@@ -2025,8 +2047,8 @@ export const STORES: StoreItem[] = [
     pin_cor_texto: '#FFFFFF',
     pin_cor_brilho: 'rgba(220, 38, 38, 0.35)',
     // Rua Pedro Dutra, 21 - Centro
-    lat: -21.318156,
-    lng: -42.86384,
+    lat: -21.31383,
+    lng: -42.862754,
     facadePhoto: '/src/assets/images/farmacia_fachada_1797470221979.jpg',
     facadeCaption: 'Drogaria Portuense na Rua Pedro Dutra, 21 - Centro — Astolfo Dutra — MG',
     interiorPhoto: '/src/assets/images/farmacia_interior_360_1797470991692.jpg',
@@ -2297,8 +2319,8 @@ export const STORES: StoreItem[] = [
     pin_cor_texto: '#FEF3C7',
     pin_cor_brilho: 'rgba(217, 119, 6, 0.36)',
     // Rua Marino Defilippo, 82 - Nossa Senhora de Fátima
-    lat: -21.313768,
-    lng: -42.863493,
+    lat: -21.3137,
+    lng: -42.864782,
     facadePhoto: '/src/assets/images/banner_noite_centro_1797470993628.jpg',
     facadeCaption: 'Bar e Espetaria do Juninho — Rua Marino Defilippo, 82 - Nossa Senhora de Fátima',
     interiorPhoto: '/src/assets/images/padaria_evento_cafe_1797470993520.jpg',
@@ -2428,8 +2450,8 @@ export const STORES: StoreItem[] = [
     pin_cor_texto: '#ECFEFF',
     pin_cor_brilho: 'rgba(34, 211, 238, 0.35)',
     // Praça Gov. Valadares, 54 - Centro
-    lat: -21.313398,
-    lng: -42.86242,
+    lat: -21.31348,
+    lng: -42.86238,
     facadePhoto: '/src/assets/images/farmacia_fachada_1797470221979.jpg',
     facadeCaption: 'PORTOCLIM na Praça Gov. Valadares, 54 - Centro — Astolfo Dutra — MG',
     interiorPhoto: '/src/assets/images/farmacia_interior_360_1797470991692.jpg',

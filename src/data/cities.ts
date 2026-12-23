@@ -19,9 +19,9 @@ export const CITIES: CityConfig[] = [
     slug: 'astolfo-dutra-mg',
     nome: 'Astolfo Dutra',
     uf: 'MG',
-    latitude: -21.3106,
-    longitude: -42.8639,
-    zoom: 15,
+    latitude: -21.3142,
+    longitude: -42.8622,
+    zoom: 16,
   },
   {
     slug: 'dona-euzebia-mg',

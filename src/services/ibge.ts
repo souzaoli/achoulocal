@@ -13,7 +13,7 @@ export interface IbgeMunicipality {
 export interface MunicipalityCoordinates {
   latitude: number;
   longitude: number;
-  source: 'google-maps' | 'nominatim';
+  source: 'nominatim';
 }
 
 /**
@@ -221,79 +221,6 @@ export async function fetchAllBrazilMunicipalities(): Promise<IbgeMunicipality[]
   return allMunicipalitiesInFlight;
 }
 
-interface GoogleGeocoderLike {
-  geocode: (
-    request: { address: string; componentRestrictions?: { country: string; administrativeArea?: string } },
-    callback: (
-      results: Array<{
-        geometry?: {
-          location?: {
-            lat: () => number;
-            lng: () => number;
-          };
-        };
-      }> | null,
-      status: string
-    ) => void
-  ) => void;
-}
-
-function getGoogleGeocoder(): GoogleGeocoderLike | null {
-  if (typeof window === 'undefined') return null;
-  const g = (window as unknown as {
-    google?: { maps?: { Geocoder?: new () => GoogleGeocoderLike } };
-  }).google;
-  if (!g?.maps?.Geocoder) return null;
-  try {
-    return new g.maps.Geocoder();
-  } catch {
-    return null;
-  }
-}
-
-async function geocodeViaGoogleMaps(
-  nome: string,
-  uf: string
-): Promise<MunicipalityCoordinates | null> {
-  const geocoder = getGoogleGeocoder();
-  if (!geocoder) return null;
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, 5000);
-
-    geocoder.geocode(
-      {
-        address: `${nome}, ${uf}, Brasil`,
-        componentRestrictions: {
-          country: 'BR',
-          administrativeArea: uf,
-        },
-      },
-      (results, status) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        if (status === 'OK' && results?.[0]?.geometry?.location) {
-          const loc = results[0].geometry.location;
-          const lat = Number(loc.lat().toFixed(6));
-          const lng = Number(loc.lng().toFixed(6));
-          if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            resolve({ latitude: lat, longitude: lng, source: 'google-maps' });
-            return;
-          }
-        }
-        resolve(null);
-      }
-    );
-  });
-}
-
 async function geocodeViaNominatim(
   nome: string,
   uf: string
@@ -345,7 +272,7 @@ export interface ReverseGeocodedCity {
 type FwdGeoCacheEntry = {
   latitude: number;
   longitude: number;
-  source: 'google-maps' | 'nominatim';
+  source: 'nominatim';
   savedAt: number;
 };
 
@@ -407,7 +334,7 @@ function resolveUfSigla(rawState?: string, isoCode?: string): string {
 
 /**
  * Resolve latitude/longitude reais do centro do município brasileiro com cache local.
- * Usa Nominatim/OpenStreetMap com fallback seguro para Google Maps Geocoder.
+ * Usa Nominatim/OpenStreetMap com cache local.
  */
 export async function resolveMunicipalityCoordinates(
   nome: string,
@@ -425,12 +352,11 @@ export async function resolveMunicipalityCoordinates(
     return {
       latitude: cached.latitude,
       longitude: cached.longitude,
-      source: cached.source,
+      source: 'nominatim',
     };
   }
 
-  const fromNominatim = await geocodeViaNominatim(nome, uf);
-  const resolved = fromNominatim ?? (await geocodeViaGoogleMaps(nome, uf));
+  const resolved = await geocodeViaNominatim(nome, uf);
   if (resolved) {
     writeGeoCacheEntry<FwdGeoCacheEntry>(FWD_GEO_CACHE_KEY, cacheKey, {
       ...resolved,

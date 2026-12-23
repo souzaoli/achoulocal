@@ -102,6 +102,20 @@ export const DEFAULT_OFFICIAL_CONTACT: OfficialContactConfig = {
   whatsappDisplay: '(32) 99935-8006',
 };
 
+export interface MaintenanceConfig {
+  enabled: boolean;
+  message: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  'Preparando novidades incríveis para você! Voltamos em breve.';
+
+export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
+  enabled: false,
+  message: DEFAULT_MAINTENANCE_MESSAGE,
+};
+
 export function normalizeWhatsappDigits(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return '';
@@ -311,11 +325,12 @@ export interface AchouLocalState {
   officialContact: OfficialContactConfig;
   notices: CityNotice[];
   events: CityEvent[];
+  maintenance: MaintenanceConfig;
 }
 
 export const STATE_STORAGE_KEY = 'achou_local_data_v1';
-const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
-const STORE_SEED_SYNC_KEY = 'achou_local_seed_sync_astolfo_v2';
+export const ADMIN_SESSION_KEY = 'achou_local_admin_session_v1';
+const STORE_SEED_SYNC_KEY = 'achou_local_seed_sync_astolfo_v3';
 const UTILITY_SYNC_KEY = 'achou_local_utility_sync_v3';
 const HEADER_BANNER_SYNC_KEY = 'achou_local_header_banner_sync_v3';
 
@@ -328,6 +343,9 @@ const SYNCED_ASTOLFO_IDS = new Set([
   'bar-e-espetaria-do-juninho',
   'farma-center',
   'drogaria-portuense',
+  'mercado-aparecida',
+  'drogaria-central',
+  'padaria-ouro-preto',
 ]);
 
 // Credenciais configuradas pelo proprietário para acesso local ao painel
@@ -432,6 +450,7 @@ export function buildDefaultState(): AchouLocalState {
     officialContact: { ...DEFAULT_OFFICIAL_CONTACT },
     notices: [],
     events: [],
+    maintenance: { ...DEFAULT_MAINTENANCE_CONFIG },
   };
 }
 
@@ -719,7 +738,20 @@ export function loadAchouLocalState(): AchouLocalState {
           }))
       : [];
 
-    return { cities, stores, banners, utilityBars, officialContact, notices, events };
+    const rawMaintenance = parsed.maintenance;
+    const maintenance: MaintenanceConfig = {
+      enabled: Boolean(rawMaintenance?.enabled),
+      message:
+        typeof rawMaintenance?.message === 'string' && rawMaintenance.message.trim()
+          ? rawMaintenance.message
+          : DEFAULT_MAINTENANCE_MESSAGE,
+      updatedAt:
+        typeof rawMaintenance?.updatedAt === 'string' && rawMaintenance.updatedAt
+          ? rawMaintenance.updatedAt
+          : undefined,
+    };
+
+    return { cities, stores, banners, utilityBars, officialContact, notices, events, maintenance };
   } catch {
     return defaults;
   }

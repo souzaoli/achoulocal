@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Lock, MessageCircle, X } from 'lucide-react';
+import { Calendar, Lock, MessageCircle, Wrench, X } from 'lucide-react';
 import {
   DEFAULT_CITY_SLUG,
   buildCitiesBySlug,
@@ -20,6 +20,7 @@ import {
   CATEGORIES,
   getStoreInstagramUrl,
   isStoreOpenNow,
+  isStoreSubscriber,
   type FilterCategory,
   type StoreItem,
 } from './data/stores';
@@ -38,6 +39,7 @@ import {
   LegalModal,
   type LegalModalType,
 } from './components/LegalModals';
+import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { PharmacyTickerBar } from './components/PharmacyTickerBar';
 import { StoreDetailView } from './components/StoreDetailView';
 import { StoreDrawer } from './components/StoreDrawer';
@@ -48,7 +50,10 @@ import {
   type CityWeatherSnapshot,
 } from './services/weather';
 import {
+  ADMIN_SESSION_KEY,
+  DEFAULT_MAINTENANCE_MESSAGE,
   STATE_STORAGE_KEY,
+  isAdminAuthenticated,
   isEventActiveAndNotExpired,
   loadAchouLocalState,
   resetAchouLocalState,
@@ -120,9 +125,13 @@ export default function App() {
   const [storeAuthMap] = useState<StoreAuthorizationMap>(() => loadStoreAuthorizationMap());
   const [storeInstagramMap] = useState<StoreInstagramMap>(() => loadStoreInstagramMap());
 
+  const [isAdminAuthed, setIsAdminAuthed] = useState<boolean>(() => isAdminAuthenticated());
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('acesso') === 'VIPERDV2850br';
+    const isSecretParam =
+      new URLSearchParams(window.location.search).get('acesso') === 'VIPERDV2850br';
+    const isAdminPath = window.location.pathname.replace(/\/+$/, '') === '/admin';
+    return isSecretParam || isAdminPath;
   });
   const [lockedPreviewStore, setLockedPreviewStore] = useState<StoreItem | null>(null);
   const [legalModalType, setLegalModalType] = useState<LegalModalType | null>(null);
@@ -157,7 +166,10 @@ export default function App() {
   }, []);
 
   const isDayOverride = themeMode === 'day' ? true : themeMode === 'night' ? false : null;
-  const effectiveIsDay = isDayOverride !== null ? isDayOverride : weatherSnapshot.isDay;
+  const effectiveIsDay =
+    isDayOverride !== null
+      ? isDayOverride
+      : weatherSnapshot.localHour >= 6 && weatherSnapshot.localHour < 18;
 
   // Persiste alterações do Painel do Administrador em localStorage
   const handleUpdateAppState = useCallback(
@@ -171,12 +183,15 @@ export default function App() {
     []
   );
 
-  // Sincroniza imediatamente caso o Painel ADM seja usado em outra aba do mesmo navegador
+  // Sincroniza imediatamente caso o Painel ADM ou login seja alterado em outra aba do mesmo navegador
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === STATE_STORAGE_KEY) {
         setAppState(loadAchouLocalState());
         setNowMs(Date.now());
+      }
+      if (e.key === ADMIN_SESSION_KEY) {
+        setIsAdminAuthed(isAdminAuthenticated());
       }
     };
     window.addEventListener('storage', onStorage);
@@ -362,19 +377,21 @@ export default function App() {
     return new Set(filteredStores.map((s) => s.id));
   }, [filteredStores, selectedCategory, onlyOpenNow]);
 
-  const cityBanners = useMemo(
-    () =>
-      appState.banners
-        .filter((banner) => {
-          if (banner.city_slug !== activeCity.slug) return false;
-          if ((banner.status ?? 'ativo') !== 'ativo') return false;
-          const targetId = banner.storeSlug ?? banner.storeId;
-          if (!targetId) return false;
-          return activeStoreIdsSet.has(targetId) || activeStoreIdsSet.has(banner.storeId);
-        })
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
-    [appState.banners, activeCity.slug, activeStoreIdsSet]
-  );
+  const cityBanners = useMemo(() => {
+    const storeById = new Map(publicStores.map((s) => [s.id, s]));
+    return appState.banners
+      .filter((banner) => {
+        if (banner.city_slug !== activeCity.slug) return false;
+        if ((banner.status ?? 'ativo') !== 'ativo') return false;
+        const targetId = banner.storeSlug ?? banner.storeId;
+        if (!targetId) return false;
+        const linked = storeById.get(targetId) ?? storeById.get(banner.storeId);
+        if (!linked) return false;
+        // Não Assinantes nunca aparecem nos banners/carrosséis do topo
+        return isStoreSubscriber(linked);
+      })
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [appState.banners, activeCity.slug, publicStores]);
 
   // Barra de utilidade pública inferior: em Astolfo Dutra exibe TODAS as 8 drogarias do rodízio
   // (3 cadastradas com telefone/WhatsApp + 5 não cadastradas apenas com nome e PLANTÃO HOJE quando escaladas)
@@ -754,7 +771,7 @@ export default function App() {
 
   function handleEnterStore(store: StoreItem, focus: 'encarte' | 'video' | null = null) {
     setSelectedStoreId(store.id);
-    if (isUnregisteredDutyPharmacy(store)) {
+    if (isUnregisteredDutyPharmacy(store) || !isStoreSubscriber(store)) {
       setDrawerExpanded(false);
       return;
     }
@@ -813,6 +830,47 @@ export default function App() {
     clearAdminFromUrl();
   };
 
+  const maintenanceEnabled = Boolean(appState.maintenance?.enabled);
+
+  const handleDisableMaintenance = () => {
+    handleUpdateAppState((prev) => ({
+      ...prev,
+      maintenance: {
+        enabled: false,
+        message: prev.maintenance?.message?.trim() || DEFAULT_MAINTENANCE_MESSAGE,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+  };
+
+  if (maintenanceEnabled && !isAdminAuthed) {
+    return (
+      <>
+        <MaintenanceScreen
+          message={appState.maintenance?.message}
+          officialContact={appState.officialContact}
+          cityLabel={`${activeCity.nome} - ${activeCity.uf}`}
+          onOpenAdmin={() => setAdminModalOpen(true)}
+        />
+        {adminModalOpen && (
+          <AdminPanelModal
+            state={appState}
+            activeCitySlug={activeCity.slug}
+            onUpdateState={handleUpdateAppState}
+            onResetAll={handleResetAppState}
+            onFocusStoreOnMap={handleFocusStoreFromAdmin}
+            simulatedDutyDate={simulatedDutyDate}
+            onChangeSimulatedDutyDate={setSimulatedDutyDate}
+            onExitAdminMode={handleCloseAdmin}
+            onAuthChange={setIsAdminAuthed}
+            onClose={handleCloseAdmin}
+          />
+        )}
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   if (activeStore) {
     return (
       <>
@@ -846,6 +904,34 @@ export default function App() {
         effectiveIsDay ? 'bg-[#F8FAFC] text-[#0F172A]' : 'bg-[#0B1322] text-slate-100',
       ].join(' ')}
     >
+      {/* Faixa visível apenas para ADM logado quando o Modo Manutenção está ativo */}
+      {maintenanceEnabled && isAdminAuthed && (
+        <div className="w-full shrink-0 bg-amber-500 text-slate-950 px-3 sm:px-6 py-1.5 z-50 flex flex-wrap items-center justify-between gap-2 text-xs font-bold shadow-md">
+          <div className="inline-flex items-center gap-1.5 min-w-0">
+            <Wrench className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              Modo Manutenção ativo — visível apenas para administradores
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAdminModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-slate-950/15 hover:bg-slate-950/25 text-slate-950 text-[11px] font-bold cursor-pointer"
+            >
+              Painel ADM
+            </button>
+            <button
+              type="button"
+              onClick={handleDisableMaintenance}
+              className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 text-amber-300 text-[11px] font-bold cursor-pointer"
+            >
+              Religar site
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Banner Hero Oficial "Achou Local" integrado sobre a imagem panorâmica */}
       <AchouLocalHeader
         activeCity={activeCity}
@@ -976,7 +1062,7 @@ export default function App() {
         />
       )}
 
-      {/* Mapa Vetorial 3D sempre montado com gaveta de Eventos sobreposta */}
+      {/* Mapa real 2D / 3D inclinado (MapLibre GL JS + OpenFreeMap/OSM) sempre montado */}
       <AstolfoMap
         city={activeCity}
         cities={cities}
@@ -1032,6 +1118,7 @@ export default function App() {
         themeMode={themeMode}
         onCycleTheme={handleCycleTheme}
         onWeatherChange={handleWeatherChange}
+        officialWhatsappNumber={appState.officialContact.whatsappNumber}
         eventFocus={eventFocus}
         implantationOverlay={
           isCityInImplantation ? (
@@ -1132,6 +1219,7 @@ export default function App() {
           simulatedDutyDate={simulatedDutyDate}
           onChangeSimulatedDutyDate={setSimulatedDutyDate}
           onExitAdminMode={handleCloseAdmin}
+          onAuthChange={setIsAdminAuthed}
           onClose={handleCloseAdmin}
         />
       )}

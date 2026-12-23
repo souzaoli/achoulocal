@@ -7,7 +7,6 @@ import {
   Crown,
   ImagePlus,
   Instagram,
-  MapPin,
   MessageCircle,
   Newspaper,
   Phone,
@@ -36,6 +35,7 @@ import {
   MEDIA_GUIDANCE_NOTICE,
   validateAndCompressImage,
 } from '../utils/mediaUpload';
+import { AddressLocationPicker } from './AddressLocationPicker';
 
 interface StoreEditorModalProps {
   initialStore: ManagedStoreItem | null;
@@ -179,11 +179,15 @@ export function StoreEditorModal({
   // Passo 2 — Localização & Horário
   const [address, setAddress] = useState(initialStore?.address ?? '');
   const [reference, setReference] = useState(initialStore?.reference ?? 'Centro');
-  const [lat, setLat] = useState<string>(
-    String(initialStore?.lat ?? defaultCity?.latitude ?? -21.3135)
+  const [autoLat, setAutoLat] = useState<number>(
+    initialStore?.lat !== undefined && Number.isFinite(initialStore.lat)
+      ? initialStore.lat
+      : (defaultCity?.latitude ?? -21.3142)
   );
-  const [lng, setLng] = useState<string>(
-    String(initialStore?.lng ?? defaultCity?.longitude ?? -42.8625)
+  const [autoLng, setAutoLng] = useState<number>(
+    initialStore?.lng !== undefined && Number.isFinite(initialStore.lng)
+      ? initialStore.lng
+      : (defaultCity?.longitude ?? -42.8622)
   );
   const [days, setDays] = useState<Record<number, DayRowState>>(() =>
     buildInitialDays(initialStore)
@@ -375,17 +379,8 @@ export function StoreEditorModal({
     e.target.value = '';
   }
 
-  // Ajuste visual de coordenadas relativo ao centro da cidade (±0.008°)
-  const centerLat = selectedCity?.latitude ?? -21.3135;
-  const centerLng = selectedCity?.longitude ?? -42.8625;
-  const numLat = Number(lat);
-  const numLng = Number(lng);
-  const pinX = Number.isFinite(numLng)
-    ? Math.min(94, Math.max(6, 50 + ((numLng - centerLng) / 0.016) * 80))
-    : 50;
-  const pinY = Number.isFinite(numLat)
-    ? Math.min(92, Math.max(8, 50 - ((numLat - centerLat) / 0.016) * 80))
-    : 50;
+  const centerLat = selectedCity?.latitude ?? -21.3142;
+  const centerLng = selectedCity?.longitude ?? -42.8622;
 
   function handleSave() {
     if (!name.trim()) {
@@ -400,10 +395,8 @@ export function StoreEditorModal({
       return;
     }
 
-    const parsedLat = Number(lat);
-    const parsedLng = Number(lng);
-    const finalLat = Number.isFinite(parsedLat) ? parsedLat : centerLat;
-    const finalLng = Number.isFinite(parsedLng) ? parsedLng : centerLng;
+    const finalLat = Number.isFinite(autoLat) ? autoLat : centerLat;
+    const finalLng = Number.isFinite(autoLng) ? autoLng : centerLng;
     const fallbackImg =
       bannerUrl.trim() ||
       galleryUrls[0] ||
@@ -482,7 +475,7 @@ export function StoreEditorModal({
       planTier: plan,
       deliveryMode,
       status,
-      vitrineAutorizada: status === 'ativo',
+      vitrineAutorizada: status === 'ativo' && plan !== 'free',
       brandColor,
       pin_cor_borda: brandColor,
       logoUrl: logoUrl.trim() || undefined,
@@ -522,7 +515,7 @@ export function StoreEditorModal({
         title: promoText.trim() || initialStore?.deal.title || name.trim(),
       },
       gallery:
-        plan === 'basico'
+        plan === 'basico' || plan === 'free'
           ? initialStore?.gallery ?? []
           : galleryUrls.map((url, idx) => ({
               id: `${finalSlug}-g-${idx}`,
@@ -693,8 +686,8 @@ export function StoreEditorModal({
                       setCitySlug(nextSlug);
                       const nextCity = cities.find((c) => c.slug === nextSlug);
                       if (nextCity && !isEditing) {
-                        setLat(String(nextCity.latitude));
-                        setLng(String(nextCity.longitude));
+                        setAutoLat(nextCity.latitude);
+                        setAutoLng(nextCity.longitude);
                       }
                     }}
                     className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
@@ -739,27 +732,40 @@ export function StoreEditorModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-semibold text-slate-300 block">Plano</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['basico', 'destaque', 'master'] as PlanTier[]).map((p) => (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {(['free', 'basico', 'destaque', 'master'] as PlanTier[]).map((p) => (
                       <button
                         key={p}
                         type="button"
                         onClick={() => setPlan(p)}
                         className={[
-                          'h-10 rounded-xl text-xs font-bold border capitalize cursor-pointer transition-colors',
+                          'h-10 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors px-1.5 truncate',
                           plan === p
                             ? p === 'master'
                               ? 'bg-amber-400/20 border-amber-400 text-amber-300'
                               : p === 'destaque'
                                 ? 'bg-cyan-500/20 border-[#00D2FF] text-[#00D2FF]'
-                                : 'bg-emerald-500/20 border-[#10B981] text-[#10B981]'
+                                : p === 'basico'
+                                  ? 'bg-emerald-500/20 border-[#10B981] text-[#10B981]'
+                                  : 'bg-slate-700/60 border-slate-400 text-slate-200'
                             : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white',
                         ].join(' ')}
                       >
-                        {p === 'basico' ? 'Básico' : p === 'destaque' ? 'Destaque' : 'Master'}
+                        {p === 'free'
+                          ? 'Não Assinante'
+                          : p === 'basico'
+                            ? 'Básico'
+                            : p === 'destaque'
+                              ? 'Destaque'
+                              : 'Master'}
                       </button>
                     ))}
                   </div>
+                  {plan === 'free' && (
+                    <p className="text-[10.5px] text-slate-400 leading-snug">
+                      Exibido com letreiro discreto e esmaecido no mapa (sem telefone, WhatsApp, Instagram, vitrine ou banners).
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -823,96 +829,34 @@ export function StoreEditorModal({
 
           {step === 2 && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="block space-y-1 sm:col-span-2">
-                  <span className="text-[11px] font-semibold text-slate-300">Endereço completo</span>
-                  <input
-                    type="text"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Rua, número, bairro, cidade - MG, CEP"
-                    className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
-                  />
-                </label>
+              <AddressLocationPicker
+                cities={cities}
+                selectedCity={selectedCity}
+                address={address}
+                onAddressChange={(nextFullAddress) => {
+                  setAddress(nextFullAddress);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                onCitySlugMatch={(matchedSlug) => {
+                  setCitySlug(matchedSlug);
+                }}
+                onAutoCoordinatesResolved={(nextLat, nextLng) => {
+                  setAutoLat(nextLat);
+                  setAutoLng(nextLng);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+              />
 
-                <label className="block space-y-1 sm:col-span-2">
-                  <span className="text-[11px] font-semibold text-slate-300">Referência</span>
-                  <input
-                    type="text"
-                    value={reference}
-                    onChange={(e) => setReference(e.target.value)}
-                    placeholder="Próximo à Praça Principal"
-                    className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-semibold text-slate-300">Latitude</span>
-                  <input
-                    type="text"
-                    value={lat}
-                    onChange={(e) => setLat(e.target.value)}
-                    className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm font-mono text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-semibold text-slate-300">Longitude</span>
-                  <input
-                    type="text"
-                    value={lng}
-                    onChange={(e) => setLng(e.target.value)}
-                    className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm font-mono text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
-                  />
-                </label>
-              </div>
-
-              {/* Ajuste rápido do pino no quadrante central da cidade */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-300 font-semibold flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-[#00D2FF]" />
-                    Toque para posicionar o pino próximo ao centro de {selectedCity?.nome}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLat(String(centerLat));
-                      setLng(String(centerLng));
-                    }}
-                    className="text-[#00D2FF] hover:underline cursor-pointer"
-                  >
-                    Resetar ao centro
-                  </button>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const relX = (e.clientX - rect.left) / rect.width;
-                    const relY = (e.clientY - rect.top) / rect.height;
-                    const nextLng = centerLng + ((relX - 0.5) / 0.8) * 0.016;
-                    const nextLat = centerLat - ((relY - 0.5) / 0.8) * 0.016;
-                    setLat(nextLat.toFixed(6));
-                    setLng(nextLng.toFixed(6));
-                  }}
-                  className="relative h-28 w-full rounded-xl border border-cyan-400/35 bg-[#08101E] overflow-hidden cursor-crosshair"
-                >
-                  <div
-                    className="absolute inset-0 opacity-25"
-                    style={{
-                      backgroundImage:
-                        'linear-gradient(to right, #00D2FF 1px, transparent 1px), linear-gradient(to bottom, #00D2FF 1px, transparent 1px)',
-                      backgroundSize: '28px 28px',
-                    }}
-                  />
-                  <div
-                    className="absolute w-4 h-4 -ml-2 -mt-2 rounded-full bg-[#10B981] border-2 border-white shadow-[0_0_12px_#10B981]"
-                    style={{ left: `${pinX}%`, top: `${pinY}%` }}
-                  />
-                </div>
-              </div>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-slate-300">Referência (opcional)</span>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="Próximo à Praça Principal"
+                  className="w-full h-10 rounded-xl bg-slate-900 border border-white/15 px-3 text-xs sm:text-sm text-white focus:outline-none focus:ring-2 focus:ring-[#00D2FF]"
+                />
+              </label>
 
               {/* Horários por dia da semana com etiqueta automática */}
               <div className="space-y-2">

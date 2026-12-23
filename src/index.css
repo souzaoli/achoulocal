@@ -215,27 +215,75 @@
               0 6px 14px rgba(2, 6, 23, 0.55);
 }
 
-/* InfoWindow sem botão nativo duplicado do Google Maps (usa o botão X fixo do card) */
-.gm-style .gm-style-iw-chr {
-  display: none !important;
+/* Mapa real 2D / 3D inclinado (MapLibre GL JS + OpenStreetMap/OpenFreeMap sem chave de API) */
+.achou-maplibre-map {
+  position: absolute !important;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  isolation: isolate;
+  background: #f1f5f9;
+  font-family: var(--font-sans);
 }
 
-.gm-style .gm-style-iw-c {
-  padding: 0 !important;
-  border-radius: 16px !important;
-  background: #0F172A !important;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.72) !important;
+.achou-maplibre-map.is-dark {
+  background: #0f172a;
 }
 
-.gm-style .gm-style-iw-d {
-  overflow: hidden !important;
-  padding: 0 !important;
-  max-height: none !important;
+.achou-maplibre-map .maplibregl-ctrl-attrib {
+  background: rgba(11, 17, 32, 0.78) !important;
+  color: rgba(203, 213, 225, 0.8) !important;
+  font-size: 9px !important;
+  border-radius: 6px !important;
+  backdrop-filter: blur(4px);
 }
 
-.gm-style .gm-style-iw-tc::after {
-  background: #0F172A !important;
+.achou-maplibre-map .maplibregl-ctrl-attrib a {
+  color: rgba(125, 211, 252, 0.9) !important;
+}
+
+/* Mantém a base central do letreiro cravada na coordenada (sem transform conflitante) */
+.achou-ml-marker-root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.achou-ml-marker-hit {
+  pointer-events: auto;
+}
+
+.achou-ml-user-root {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.achou-ml-event-root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.rv-letreiro-free {
+  opacity: 0.68;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.rv-letreiro-free:hover,
+.rv-letreiro-free.is-selected {
+  opacity: 0.95;
 }
 
 @keyframes rvRainFall {
@@ -267,3 +315,37 @@
   background-size: 160px 160px;
   animation: rvRainFall 0.85s linear infinite;
 }
+
+@keyframes achouFloatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes achouConfettiDrift {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-12px) rotate(18deg);
+  }
+}
+
+.achou-float-slow {
+  animation: achouFloatSlow 4.2s ease-in-out infinite;
+}
+
+.achou-confetti {
+  animation: achouConfettiDrift 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .achou-float-slow,
+  .achou-confetti {
+    animation: none;
+  }
+}
+

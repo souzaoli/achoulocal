@@ -86,6 +86,29 @@ function resolveRelativeAssetUrl(url: string): string {
 
 const HEADER_LOGO_FALLBACK = resolveRelativeAssetUrl('/pwa-192x192.png');
 
+function HeaderBrandIcon() {
+  const [logoSrc, setLogoSrc] = useState<string>(() =>
+    resolveRelativeAssetUrl(achouLocalLogoImg)
+  );
+  const triedFallbackRef = useRef(false);
+
+  return (
+    <img
+      src={logoSrc.trim()}
+      alt="Achou Local"
+      width={48}
+      height={48}
+      onError={() => {
+        if (!triedFallbackRef.current) {
+          triedFallbackRef.current = true;
+          setLogoSrc(HEADER_LOGO_FALLBACK);
+        }
+      }}
+      className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl object-cover shrink-0 border border-cyan-400/45 shadow-[0_0_12px_rgba(0,210,255,0.32)]"
+    />
+  );
+}
+
 /**
  * Marca oficial "Achou Local" em badge translúcido com ícone logo_2.jpeg,
  * tipografia ciano (#00D2FF) / esmeralda (#10B981) e selo pulsante "● AO VIVO".
@@ -97,25 +120,25 @@ export function AchouLocalLogo() {
   const triedFallbackRef = useRef(false);
 
   return (
-    <div className="inline-flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-cyan-400/40 shadow-[0_8px_24px_rgba(2,6,23,0.65),0_0_16px_rgba(0,210,255,0.16)] min-w-0 max-w-full shrink-0">
+    <div className="inline-flex items-center gap-2 sm:gap-2.5 pl-1 pr-2.5 sm:pl-1.5 sm:pr-3 py-1 sm:py-1.5 rounded-xl sm:rounded-2xl bg-slate-950/85 backdrop-blur-md border border-cyan-400/40 shadow-[0_8px_24px_rgba(2,6,23,0.65),0_0_16px_rgba(0,210,255,0.16)] min-w-0 max-w-full shrink-0">
       {logoSrc?.trim() ? (
         <img
           src={logoSrc.trim()}
           alt="Achou Local"
-          width={40}
-          height={40}
+          width={44}
+          height={44}
           onError={() => {
             if (!triedFallbackRef.current) {
               triedFallbackRef.current = true;
               setLogoSrc(HEADER_LOGO_FALLBACK);
             }
           }}
-          className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-cover shrink-0 border border-cyan-400/35 shadow-[0_0_10px_rgba(0,210,255,0.3)]"
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg sm:rounded-xl object-cover shrink-0 border border-cyan-400/35 shadow-[0_0_10px_rgba(0,210,255,0.3)]"
         />
       ) : null}
 
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="text-[19px] sm:text-[22px] font-extrabold tracking-tight leading-none whitespace-nowrap">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <span className="text-[21px] sm:text-[23px] font-extrabold tracking-tight leading-none whitespace-nowrap">
           <span className="text-[#00D2FF] drop-shadow-[0_0_10px_rgba(0,210,255,0.35)]">
             Achou
           </span>{' '}
@@ -124,7 +147,7 @@ export function AchouLocalLogo() {
           </span>
         </span>
 
-        <span className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-[#0B1322]/90 border border-emerald-400/50 text-[9.5px] sm:text-[10px] font-extrabold tracking-wider text-[#10B981] whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.28)]">
+        <span className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-[#0B1322]/90 border border-emerald-400/50 text-[9px] sm:text-[10px] font-extrabold tracking-wider text-[#10B981] whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.28)]">
           <span className="relative flex h-1.5 w-1.5 shrink-0">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-80" />
             <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#10B981]" />
@@ -539,172 +562,82 @@ export function AchouLocalHeader({
         />
       </div>
 
-      {/* Overlay Hero integrado: logo "Achou Local • AO VIVO", sininho discreto + seletor de cidade */}
-      <div className="relative z-10 w-full min-w-0 max-w-7xl mx-auto px-3 sm:px-6 min-h-[88px] sm:min-h-[106px] py-2 sm:py-3.5 flex flex-col justify-between gap-1.5 sm:gap-2">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <AchouLocalLogo />
+      {/* Overlay Hero integrado: 64px no celular (padrão PWA mobile) com ícone e título ampliados */}
+      <div className="relative z-10 w-full min-w-0 max-w-7xl mx-auto px-2.5 sm:px-6 h-16 sm:h-auto sm:min-h-[88px] py-1 sm:py-2.5 flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 sm:gap-3 min-w-0 flex-1 max-w-full">
+          <div className="inline-flex items-center gap-2 sm:gap-3 pl-1 pr-2.5 sm:pl-1.5 sm:pr-3 py-1 rounded-xl sm:rounded-2xl bg-slate-950/78 backdrop-blur-md border border-cyan-400/35 shadow-[0_6px_18px_rgba(2,6,23,0.58),0_0_14px_rgba(0,210,255,0.14)] min-w-0 max-w-full">
+            <HeaderBrandIcon />
 
-          <div className="relative shrink-0" ref={noticesRef}>
-            <button
-              type="button"
-              onClick={() => {
-                setDropdownOpen(false);
-                setNoticesOpen((prev) => !prev);
-              }}
-              aria-expanded={noticesOpen}
-              aria-haspopup="dialog"
-              aria-label={`Avisos de ${activeCity.nome} (${notices.length} ${notices.length === 1 ? 'ativo' : 'ativos'})`}
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-950/78 hover:bg-slate-900/95 backdrop-blur-md border border-white/20 hover:border-cyan-400/60 text-slate-100 flex items-center justify-center shadow-md transition-colors cursor-pointer"
-            >
-              <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-              {notices.length > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 border border-slate-950 text-[10px] font-extrabold text-white flex items-center justify-center tabular-nums shadow">
-                  {notices.length > 9 ? '9+' : notices.length}
+            <div className="flex flex-col justify-center min-w-0 gap-0.5 sm:gap-1">
+              {/* Linha 1: Achou Local • AO VIVO */}
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span className="text-[21px] sm:text-[24px] font-extrabold tracking-tight leading-none whitespace-nowrap">
+                  <span className="text-[#00D2FF] drop-shadow-[0_0_10px_rgba(0,210,255,0.35)]">
+                    Achou
+                  </span>{' '}
+                  <span className="text-[#10B981] drop-shadow-[0_0_10px_rgba(16,185,129,0.3)]">
+                    Local
+                  </span>
                 </span>
-              )}
-            </button>
 
-            {noticesOpen && (
-              <div
-                role="dialog"
-                aria-label={`Avisos ativos em ${activeCity.nome} – ${activeCity.uf}`}
-                className="absolute right-0 top-[calc(100%+8px)] w-[min(92vw,340px)] max-h-[380px] rounded-2xl bg-[#0B1322]/98 backdrop-blur-md border border-cyan-400/35 shadow-2xl overflow-hidden flex flex-col z-50 text-slate-100"
-              >
-                <div className="px-3.5 py-2.5 bg-[#0F172A] border-b border-white/10 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-white truncate">
-                      Avisos · {activeCity.nome}
-                    </p>
-                    <p className="text-[10.5px] text-slate-400 truncate">
-                      Alertas oficiais e lojas do Plano Master
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNoticesOpen(false)}
-                    aria-label="Fechar avisos"
-                    className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
-                  {notices.length === 0 ? (
-                    <p className="py-6 px-3 text-center text-xs text-slate-400">
-                      Nenhum aviso ativo para {activeCity.nome} no momento.
-                    </p>
-                  ) : (
-                    notices.map((notice) => {
-                      const badgeClass =
-                        notice.badge === 'PLANTÃO 24H'
-                          ? 'bg-rose-500 text-white'
-                          : notice.badge === 'MASTER'
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-cyan-400 text-slate-950';
-                      const clickable = Boolean(notice.storeId && onSelectNotice);
-                      return (
-                        <button
-                          key={notice.id}
-                          type="button"
-                          disabled={!clickable}
-                          onClick={() => {
-                            if (!clickable) return;
-                            setNoticesOpen(false);
-                            onSelectNotice?.(notice);
-                          }}
-                          className={[
-                            'w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors',
-                            notice.badge === 'PLANTÃO 24H'
-                              ? 'bg-rose-500/10 border-rose-400/35'
-                              : notice.badge === 'MASTER'
-                                ? 'bg-amber-500/10 border-amber-400/30'
-                                : 'bg-slate-900/90 border-white/10',
-                            clickable
-                              ? 'hover:border-cyan-400/60 cursor-pointer'
-                              : 'cursor-default',
-                          ].join(' ')}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={[
-                                'px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase tracking-wide whitespace-nowrap',
-                                badgeClass,
-                              ].join(' ')}
-                            >
-                              {notice.badge}
-                            </span>
-                            {notice.createdAt && (
-                              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
-                                {new Date(notice.createdAt).toLocaleDateString('pt-BR', {
-                                  day: '2-digit',
-                                  month: '2-digit',
-                                })}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs font-bold text-white leading-snug">
-                            {notice.title}
-                          </p>
-                          <p className="text-[11px] text-slate-300 leading-relaxed">
-                            {notice.message}
-                          </p>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
+                <span className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-[1px] sm:py-0.5 rounded-full bg-[#0B1322]/90 border border-emerald-400/50 text-[8.5px] sm:text-[10px] font-extrabold tracking-wider text-[#10B981] whitespace-nowrap shrink-0 shadow-[0_0_12px_rgba(16,185,129,0.28)]">
+                  <span className="relative flex h-1.5 w-1.5 shrink-0">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#10B981] opacity-80" />
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#10B981]" />
+                  </span>
+                  <span>AO VIVO</span>
+                </span>
               </div>
-            )}
-          </div>
-        </div>
 
-        <div className="flex items-center justify-start min-w-0">
-          <div className="relative min-w-0" ref={dropdownRef}>
-            <button
-              type="button"
-              onClick={() => setDropdownOpen((prev) => !prev)}
-              aria-expanded={dropdownOpen}
-              aria-haspopup="listbox"
-              aria-label={
-                isCityInImplantation
-                  ? `${activeCity.nome} – ${activeCity.uf} • Em implantação. Clique para trocar de cidade.`
-                  : `Localização atual: ${neighborhoodLabel}, ${activeCity.nome} – ${activeCity.uf}. Clique para trocar de cidade.`
-              }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B1322]/78 hover:bg-[#11203A]/90 backdrop-blur-md border border-cyan-400/40 hover:border-[#00D2FF]/75 text-[11px] sm:text-xs font-semibold text-slate-100 shadow-md transition-colors cursor-pointer max-w-full"
-            >
-              <MapPin
-                className={[
-                  'w-3 h-3 shrink-0',
-                  isCityInImplantation ? 'text-amber-400' : 'text-[#10B981]',
-                ].join(' ')}
-              />
-              <span className="truncate">
-                {isCityInImplantation ? (
-                  <>
-                    <span className="text-white">
-                      {activeCity.nome} – {activeCity.uf}
-                    </span>
-                    <span className="mx-1 text-slate-300/80">•</span>
-                    <span className="text-amber-300 font-bold">Em implantação</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-cyan-200">{neighborhoodLabel}</span>
-                    <span className="mx-1 text-slate-300/80">•</span>
-                    <span className="text-white">
-                      {activeCity.nome} – {activeCity.uf}
-                    </span>
-                  </>
-                )}
-              </span>
-              <ChevronDown
-                className={[
-                  'w-3 h-3 text-cyan-300 shrink-0 transition-transform duration-150',
-                  dropdownOpen ? 'rotate-180' : '',
-                ].join(' ')}
-              />
-            </button>
+              {/* Linha 2: Seletor de cidade ("Centro • Astolfo Dutra – MG") */}
+              <div className="relative min-w-0" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNoticesOpen(false);
+                    setDropdownOpen((prev) => !prev);
+                  }}
+                  aria-expanded={dropdownOpen}
+                  aria-haspopup="listbox"
+                  aria-label={
+                    isCityInImplantation
+                      ? `${activeCity.nome} – ${activeCity.uf} • Em implantação. Clique para trocar de cidade.`
+                      : `Localização atual: ${neighborhoodLabel}, ${activeCity.nome} – ${activeCity.uf}. Clique para trocar de cidade.`
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-semibold text-slate-100 hover:text-cyan-200 leading-tight transition-colors cursor-pointer max-w-full min-w-0"
+                >
+                  <MapPin
+                    className={[
+                      'w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0',
+                      isCityInImplantation ? 'text-amber-400' : 'text-[#10B981]',
+                    ].join(' ')}
+                  />
+                  <span className="truncate">
+                    {isCityInImplantation ? (
+                      <>
+                        <span className="text-white">
+                          {activeCity.nome} – {activeCity.uf}
+                        </span>
+                        <span className="mx-1 text-slate-300/80">•</span>
+                        <span className="text-amber-300 font-bold">Em implantação</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-cyan-200">{neighborhoodLabel}</span>
+                        <span className="mx-1 text-slate-300/80">•</span>
+                        <span className="text-white">
+                          {activeCity.nome} – {activeCity.uf}
+                        </span>
+                      </>
+                    )}
+                  </span>
+                  <ChevronDown
+                    className={[
+                      'w-3 h-3 text-cyan-300 shrink-0 transition-transform duration-150',
+                      dropdownOpen ? 'rotate-180' : '',
+                    ].join(' ')}
+                  />
+                </button>
 
             {dropdownOpen && (
               <div
@@ -876,7 +809,124 @@ export function AchouLocalHeader({
                 )}
               </div>
             )}
+              </div>
+            </div>
           </div>
+        </div>
+
+        {/* Sininho único de avisos à direita */}
+        <div className="relative shrink-0" ref={noticesRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setDropdownOpen(false);
+              setNoticesOpen((prev) => !prev);
+            }}
+            aria-expanded={noticesOpen}
+            aria-haspopup="dialog"
+            aria-label={`Avisos de ${activeCity.nome} (${notices.length} ${notices.length === 1 ? 'ativo' : 'ativos'})`}
+            className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-950/78 hover:bg-slate-900/95 backdrop-blur-md border border-white/20 hover:border-cyan-400/60 text-slate-100 flex items-center justify-center shadow-md transition-colors cursor-pointer"
+          >
+            <Bell className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            {notices.length > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[17px] h-[17px] sm:min-w-[18px] sm:h-[18px] px-1 rounded-full bg-rose-500 border border-slate-950 text-[9.5px] sm:text-[10px] font-extrabold text-white flex items-center justify-center tabular-nums shadow">
+                {notices.length > 9 ? '9+' : notices.length}
+              </span>
+            )}
+          </button>
+
+          {noticesOpen && (
+            <div
+              role="dialog"
+              aria-label={`Avisos ativos em ${activeCity.nome} – ${activeCity.uf}`}
+              className="absolute right-0 top-[calc(100%+8px)] w-[min(92vw,340px)] max-h-[380px] rounded-2xl bg-[#0B1322]/98 backdrop-blur-md border border-cyan-400/35 shadow-2xl overflow-hidden flex flex-col z-50 text-slate-100"
+            >
+              <div className="px-3.5 py-2.5 bg-[#0F172A] border-b border-white/10 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-white truncate">
+                    Avisos · {activeCity.nome}
+                  </p>
+                  <p className="text-[10.5px] text-slate-400 truncate">
+                    Alertas oficiais e lojas do Plano Master
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNoticesOpen(false)}
+                  aria-label="Fechar avisos"
+                  className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
+                {notices.length === 0 ? (
+                  <p className="py-6 px-3 text-center text-xs text-slate-400">
+                    Nenhum aviso ativo para {activeCity.nome} no momento.
+                  </p>
+                ) : (
+                  notices.map((notice) => {
+                    const badgeClass =
+                      notice.badge === 'PLANTÃO 24H'
+                        ? 'bg-rose-500 text-white'
+                        : notice.badge === 'MASTER'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-cyan-400 text-slate-950';
+                    const clickable = Boolean(notice.storeId && onSelectNotice);
+                    return (
+                      <button
+                        key={notice.id}
+                        type="button"
+                        disabled={!clickable}
+                        onClick={() => {
+                          if (!clickable) return;
+                          setNoticesOpen(false);
+                          onSelectNotice?.(notice);
+                        }}
+                        className={[
+                          'w-full text-left rounded-xl border p-2.5 space-y-1 transition-colors',
+                          notice.badge === 'PLANTÃO 24H'
+                            ? 'bg-rose-500/10 border-rose-400/35'
+                            : notice.badge === 'MASTER'
+                              ? 'bg-amber-500/10 border-amber-400/30'
+                              : 'bg-slate-900/90 border-white/10',
+                          clickable
+                            ? 'hover:border-cyan-400/60 cursor-pointer'
+                            : 'cursor-default',
+                        ].join(' ')}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={[
+                              'px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase tracking-wide whitespace-nowrap',
+                              badgeClass,
+                            ].join(' ')}
+                          >
+                            {notice.badge}
+                          </span>
+                          {notice.createdAt && (
+                            <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                              {new Date(notice.createdAt).toLocaleDateString('pt-BR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-white leading-snug">
+                          {notice.title}
+                        </p>
+                        <p className="text-[11px] text-slate-300 leading-relaxed">
+                          {notice.message}
+                        </p>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </header>
